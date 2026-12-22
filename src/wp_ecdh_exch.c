@@ -37,6 +37,19 @@
 /** X9.63 KDF applied to derived secret. */
 #define WP_KDF_X963       1
 
+/* FIPS v7 runs the X9.63 KDF but marks it not approved. The mark is read back
+ * as the "fips-indicator" context parameter, named by OpenSSL from 3.4. */
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && \
+    defined(WC_HAVE_FIPS_INDICATOR) && !defined(FIPS_NO_WRAPPERS)
+    #define WP_ECDH_FIPS_INDICATOR
+    #ifdef OSSL_EXCHANGE_PARAM_FIPS_APPROVED_INDICATOR
+        #define WP_ECDH_PARAM_FIPS_IND \
+            OSSL_EXCHANGE_PARAM_FIPS_APPROVED_INDICATOR
+    #else
+        #define WP_ECDH_PARAM_FIPS_IND "fips-indicator"
+    #endif
+#endif
+
 
 /**
  * ECDH key exchange context.
@@ -65,6 +78,10 @@ typedef struct wp_EcdhCtx {
     size_t ukmLen;
     /** Length of key to derive. */
     size_t keyLen;
+#ifdef WP_ECDH_FIPS_INDICATOR
+    /** Last derive succeeded as a FIPS approved operation. */
+    int approved;
+#endif
 } wp_EcdhCtx;
 
 
@@ -157,6 +174,9 @@ static wp_EcdhCtx* wp_ecdh_dup(wp_EcdhCtx* src)
             XMEMCPY(dst->kdfMdName, src->kdfMdName, sizeof(dst->kdfMdName));
             dst->ukmLen   = src->ukmLen;
             dst->keyLen   = src->keyLen;
+        #ifdef WP_ECDH_FIPS_INDICATOR
+            dst->approved = src->approved;
+        #endif
         }
         if (!ok) {
             /* Free allocated memory and up referenced objects. */
@@ -240,8 +260,19 @@ static int wp_ecdh_kdf_derive(wp_EcdhCtx* ctx, unsigned char* key,
     if (ok) {
 #ifdef HAVE_X963_KDF
         int rc;
+        PRIVATE_KEY_UNLOCK();
         rc = wc_X963_KDF(ctx->kdfMd, secret, (word32)secLen, ctx->ukm,
             (word32)ctx->ukmLen, key, (word32)ctx->keyLen);
+        PRIVATE_KEY_LOCK();
+    #ifdef WP_ECDH_FIPS_INDICATOR
+        /* Key is derived. FIPS v7 has no approved X9.63 KDF, so the indicator
+         * stays not approved whatever the return. */
+        if (rc == WC_FIPS_NOT_APPROVED) {
+            WOLFPROV_MSG(WP_LOG_COMP_ECDH,
+                "X9.63 KDF is not FIPS approved");
+            rc = 0;
+        }
+    #endif
         if (rc != 0) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_X963_KDF", rc);
             ok = 0;
@@ -339,6 +370,12 @@ static int wp_ecdh_derive(wp_EcdhCtx* ctx, unsigned char* secret,
 
     WOLFPROV_ENTER(WP_LOG_COMP_ECDH, "wp_ecdh_derive");
 
+#ifdef WP_ECDH_FIPS_INDICATOR
+    /* A size query derives nothing and keeps the last indicator. */
+    if (secret != NULL) {
+        ctx->approved = 0;
+    }
+#endif
     if ((!wolfssl_prov_is_running()) || (ctx->key == NULL)) {
         ok = 0;
     }
@@ -392,6 +429,9 @@ static int wp_ecdh_derive(wp_EcdhCtx* ctx, unsigned char* secret,
         }
         else {
             *secLen = outLen;
+        #ifdef WP_ECDH_FIPS_INDICATOR
+            ctx->approved = 1;
+        #endif
         }
     }
 
@@ -657,6 +697,14 @@ static int wp_ecdh_get_ctx_params(wp_EcdhCtx* ctx, OSSL_PARAM params[])
              ok = 0;
          }
      }
+#ifdef WP_ECDH_FIPS_INDICATOR
+     if (ok) {
+         p = OSSL_PARAM_locate(params, WP_ECDH_PARAM_FIPS_IND);
+         if ((p != NULL) && (!OSSL_PARAM_set_int(p, ctx->approved))) {
+             ok = 0;
+         }
+     }
+#endif
 
      WOLFPROV_LEAVE(WP_LOG_COMP_ECDH, __FILE__ ":" WOLFPROV_STRINGIZE(__LINE__), ok);
      return ok;
@@ -682,6 +730,9 @@ static const OSSL_PARAM* wp_ecdh_gettable_ctx_params(wp_EcdhCtx* ctx,
         OSSL_PARAM_size_t(OSSL_EXCHANGE_PARAM_KDF_OUTLEN, NULL),
         OSSL_PARAM_DEFN(OSSL_EXCHANGE_PARAM_KDF_UKM, OSSL_PARAM_OCTET_PTR,
                         NULL, 0),
+    #ifdef WP_ECDH_FIPS_INDICATOR
+        OSSL_PARAM_int(WP_ECDH_PARAM_FIPS_IND, NULL),
+    #endif
         OSSL_PARAM_END
     };
     (void)ctx;

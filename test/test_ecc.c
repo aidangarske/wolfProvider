@@ -1405,6 +1405,115 @@ static int test_ecdh_derive_with_x963(OSSL_LIB_CTX* libCtx, EVP_PKEY *key,
     return err;
 }
 
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && \
+    defined(WC_HAVE_FIPS_INDICATOR) && !defined(FIPS_NO_WRAPPERS)
+#define TEST_ECDH_FIPS_INDICATOR
+/* OpenSSL names the parameter from 3.4; the provider always has it. */
+#ifdef OSSL_EXCHANGE_PARAM_FIPS_APPROVED_INDICATOR
+    #define TEST_ECDH_PARAM_FIPS_IND OSSL_EXCHANGE_PARAM_FIPS_APPROVED_INDICATOR
+#else
+    #define TEST_ECDH_PARAM_FIPS_IND "fips-indicator"
+#endif
+
+/* Read the FIPS indicator of the context and compare it. */
+static int test_ecdh_indicator_check(EVP_PKEY_CTX *ctx, int expected)
+{
+    int err;
+    int indicator = -1;
+    OSSL_PARAM getParams[2];
+
+    getParams[0] = OSSL_PARAM_construct_int(TEST_ECDH_PARAM_FIPS_IND,
+        &indicator);
+    getParams[1] = OSSL_PARAM_construct_end();
+
+    err = EVP_PKEY_CTX_get_params(ctx, getParams) != 1;
+    if ((err == 0) && (indicator != expected)) {
+        PRINT_ERR_MSG("ECDH FIPS indicator is %d, expected %d", indicator,
+            expected);
+        err = 1;
+    }
+
+    return err;
+}
+
+/* Derive on the context, then check the FIPS indicator it leaves. */
+static int test_ecdh_indicator_step(EVP_PKEY_CTX *ctx, int kdfType,
+    int expected)
+{
+    int err;
+    unsigned char out[32];
+    size_t outLen = sizeof(out);
+
+    err = EVP_PKEY_CTX_set_ecdh_kdf_type(ctx, kdfType) != 1;
+    if ((err == 0) && (kdfType == EVP_PKEY_ECDH_KDF_X9_63)) {
+        err = (EVP_PKEY_CTX_set_ecdh_kdf_md(ctx, EVP_sha256()) != 1) ||
+            (EVP_PKEY_CTX_set_ecdh_kdf_outlen(ctx, (int)sizeof(out)) != 1);
+    }
+    if (err == 0) {
+        err = EVP_PKEY_derive(ctx, out, &outLen) != 1;
+    }
+    /* A size query must leave the indicator of the derive before it. */
+    if (err == 0) {
+        err = EVP_PKEY_derive(ctx, NULL, &outLen) != 1;
+    }
+    if (err == 0) {
+        err = test_ecdh_indicator_check(ctx, expected);
+    }
+
+    return err;
+}
+
+/* The indicator follows each derive: only the X9.63 KDF is not approved. */
+static int test_ecdh_x963_indicator(EVP_PKEY *key, EVP_PKEY *peerKey)
+{
+    int err;
+    EVP_PKEY_CTX *ctx;
+    EVP_PKEY_CTX *dupCtx = NULL;
+    unsigned char tiny[1];
+    size_t tinyLen = sizeof(tiny);
+
+    ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
+    err = ctx == NULL;
+    if (err == 0) {
+        err = EVP_PKEY_derive_init(ctx) != 1;
+    }
+    if (err == 0) {
+        err = EVP_PKEY_derive_set_peer(ctx, peerKey) != 1;
+    }
+    if (err == 0) {
+        PRINT_MSG("ECDH without a KDF reads as approved");
+        err = test_ecdh_indicator_step(ctx, EVP_PKEY_ECDH_KDF_NONE, 1);
+    }
+    if (err == 0) {
+        PRINT_MSG("ECDH with the X9.63 KDF reads as not approved");
+        err = test_ecdh_indicator_step(ctx, EVP_PKEY_ECDH_KDF_X9_63, 0);
+    }
+    if (err == 0) {
+        PRINT_MSG("ECDH without a KDF reads as approved again");
+        err = test_ecdh_indicator_step(ctx, EVP_PKEY_ECDH_KDF_NONE, 1);
+    }
+    if (err == 0) {
+        PRINT_MSG("A copy of the context keeps the indicator");
+        dupCtx = EVP_PKEY_CTX_dup(ctx);
+        err = dupCtx == NULL;
+    }
+    if (err == 0) {
+        err = test_ecdh_indicator_check(dupCtx, 1);
+    }
+    if (err == 0) {
+        PRINT_MSG("A derive that fails reads as not approved");
+        err = EVP_PKEY_derive(ctx, tiny, &tinyLen) == 1;
+    }
+    if (err == 0) {
+        err = test_ecdh_indicator_check(ctx, 0);
+    }
+
+    EVP_PKEY_CTX_free(dupCtx);
+    EVP_PKEY_CTX_free(ctx);
+    return err;
+}
+#endif
+
 int test_ecdh_x963_kdf(void *data)
 {
     int err = 0;
@@ -1504,6 +1613,11 @@ int test_ecdh_x963_kdf(void *data)
             test_ecdh_derive_with_x963(wpLibCtx, keyA, keyB, "SHA256", 0,
                 NULL, 0, wpOut);
     }
+#ifdef TEST_ECDH_FIPS_INDICATOR
+    if (err == 0) {
+        err = test_ecdh_x963_indicator(keyA, keyB);
+    }
+#endif
 
     EVP_PKEY_free(keyA);
     EVP_PKEY_free(keyB);
