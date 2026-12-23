@@ -565,6 +565,22 @@ int test_epki_encode_decode(EVP_PKEY* pkey, const char* fmt,
     return err;
 }
 
+/* Import a key OpenSSL encrypted. OpenSSL before 3.2 writes a 64-bit salt,
+ * which a FIPS v7 build refuses. */
+int test_epki_from_openssl(EVP_PKEY* pkey, const char* fmt)
+{
+    int err = test_epki_encode_decode(pkey, fmt, "provider=default", wpLibCtx);
+
+#if defined(WP_FIPS_V7) && !defined(WP_ALLOW_NON_FIPS)
+    if (OpenSSL_version_num() < 0x30200000L) {
+        PRINT_MSG("A 64-bit salt is refused");
+        err = (err == 0);
+    }
+#endif
+
+    return err;
+}
+
 /**
  * Find an implementation in a provider's operation table.
  *

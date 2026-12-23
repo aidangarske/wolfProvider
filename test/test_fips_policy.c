@@ -190,14 +190,13 @@ static int test_fips_v7_hkdf_expand(int tls13, size_t keyLen)
 #endif
 
 #ifdef WP_HAVE_PBE
-static int test_fips_v7_pbkdf2(size_t saltLen)
+static int test_fips_v7_pbkdf2(size_t saltLen, uint64_t iterations)
 {
     EVP_KDF* kdf = EVP_KDF_fetch(wpLibCtx, "PBKDF2", "provider=wolfprov");
     EVP_KDF_CTX* ctx = NULL;
     OSSL_PARAM params[5];
     char digest[] = "SHA256";
     unsigned char password[16], salt[16], out[32];
-    uint64_t iterations = 1000;
     int res = -1;
 
     test_fips_v7_fill(password, sizeof(password));
@@ -286,7 +285,7 @@ static int test_fips_v7_run(int op, size_t arg)
 #endif
 #ifdef WP_HAVE_PBE
         case FIPS_V7_PBKDF2:
-            res = test_fips_v7_pbkdf2(arg);
+            res = test_fips_v7_pbkdf2(arg, 1000);
             break;
 #endif
 #ifdef TEST_FIPS_V7_ECDH_X963
@@ -345,6 +344,161 @@ int test_fips_v7_rejections(void* data)
 
     return err;
 }
+#ifdef WP_HAVE_PBE
+/* wolfProvider owns the iteration floor, so WP_ALLOW_NON_FIPS lifts it. */
+int test_fips_v7_pbkdf2_iterations(void* data)
+{
+    int err = 0;
+#ifdef WP_ALLOW_NON_FIPS
+    const int low = 1;
+#else
+    const int low = 0;
+#endif
+
+    (void)data;
+
+    if (test_fips_v7_pbkdf2(16, 1000) != 1) {
+        PRINT_ERR_MSG("PBKDF2 with 1000 iterations failed");
+        err = 1;
+    }
+    if ((err == 0) && (test_fips_v7_pbkdf2(16, 999) != low)) {
+        PRINT_ERR_MSG("PBKDF2 with 999 iterations did not give %d", low);
+        err = 1;
+    }
+    ERR_clear_error();
+
+    return err;
+}
+#endif
+
+#if defined(WP_HAVE_RSA) && defined(WP_HAVE_PKCS8_ENC)
+/* Encrypt a key with OpenSSL and import it with wolfProvider. Returns 1 when
+ * it imports, 0 when it is refused for the given reason and -1 otherwise. */
+static int test_fips_v7_epki_import(EVP_PKEY* key, PKCS8_PRIV_KEY_INFO* p8,
+    int saltLen, int iterations, int reason)
+{
+    static const char pass[] = "wolfprov-test-pass";
+    unsigned char salt[16];
+    unsigned char* der = NULL;
+    const unsigned char* p = NULL;
+    EVP_CIPHER* cipher = EVP_CIPHER_fetch(osslLibCtx, "AES-256-CBC", NULL);
+    X509_ALGOR* alg = NULL;
+    X509_SIG* epki = NULL;
+    OSSL_DECODER_CTX* ctx = NULL;
+    EVP_PKEY* decoded = NULL;
+    unsigned long code;
+    size_t len = 0;
+    int derLen = 0;
+    int seen = 0;
+    int res = -1;
+
+    test_fips_v7_fill(salt, sizeof(salt));
+    if (cipher != NULL) {
+        alg = PKCS5_pbe2_set_iv_ex(cipher, iterations, salt, saltLen, NULL,
+            NID_hmacWithSHA256, osslLibCtx);
+    }
+    if (alg != NULL) {
+        epki = PKCS8_set0_pbe_ex(pass, (int)(sizeof(pass) - 1), p8, alg,
+            osslLibCtx, NULL);
+        if (epki == NULL) {
+            X509_ALGOR_free(alg);
+        }
+    }
+    if (epki != NULL) {
+        derLen = i2d_X509_SIG(epki, &der);
+    }
+    if (derLen > 0) {
+        ctx = OSSL_DECODER_CTX_new_for_pkey(&decoded, "DER", NULL, "RSA",
+            EVP_PKEY_KEYPAIR, wpLibCtx, "provider=wolfprov");
+    }
+    if ((ctx != NULL) && (OSSL_DECODER_CTX_set_passphrase(ctx,
+            (const unsigned char*)pass, sizeof(pass) - 1) == 1)) {
+        ERR_clear_error();
+        p = der;
+        len = (size_t)derLen;
+        if (OSSL_DECODER_from_data(ctx, &p, &len) == 1) {
+            if ((decoded != NULL) && (EVP_PKEY_eq(key, decoded) == 1)) {
+                res = 1;
+            }
+        }
+        else {
+            while ((code = ERR_get_error()) != 0) {
+                seen |= (ERR_GET_LIB(code) == ERR_LIB_PROV) &&
+                    (ERR_GET_REASON(code) == reason);
+            }
+            if ((decoded == NULL) && seen) {
+                res = 0;
+            }
+        }
+    }
+    ERR_clear_error();
+    OSSL_DECODER_CTX_free(ctx);
+    EVP_PKEY_free(decoded);
+    OPENSSL_free(der);
+    X509_SIG_free(epki);
+    EVP_CIPHER_free(cipher);
+
+    return res;
+}
+
+/* wolfCrypt decrypts these keys, so the refusal is wolfProvider's own and
+ * WP_ALLOW_NON_FIPS lifts it. */
+int test_fips_v7_key_import_pbkdf2(void* data)
+{
+    static const struct {
+        int saltLen;
+        int iterations;
+        int reason;
+    } rows[] = {
+        { 16, 1000, 0 },
+        { 16, 2048, 0 },
+        {  8, 2048, PROV_R_INVALID_SALT_LENGTH },
+        { 15, 2048, PROV_R_INVALID_SALT_LENGTH },
+        { 16,  999, PROV_R_INVALID_ITERATION_COUNT },
+        {  8,  999, PROV_R_INVALID_SALT_LENGTH }
+    };
+#ifdef WP_ALLOW_NON_FIPS
+    const int lifted = 1;
+#else
+    const int lifted = 0;
+#endif
+    BIO* input = BIO_new_file(CERTS_DIR "/server-key.pem", "r");
+    EVP_PKEY* key = NULL;
+    PKCS8_PRIV_KEY_INFO* p8 = NULL;
+    size_t i;
+    int expected;
+    int res;
+    int err;
+
+    (void)data;
+
+    if (input != NULL) {
+        key = PEM_read_bio_PrivateKey_ex(input, NULL, NULL, NULL, osslLibCtx,
+            NULL);
+    }
+    if (key != NULL) {
+        p8 = EVP_PKEY2PKCS8(key);
+    }
+    err = (p8 == NULL);
+    for (i = 0; (!err) && (i < (sizeof(rows) / sizeof(rows[0]))); i++) {
+        expected = lifted || (rows[i].reason == 0);
+        res = test_fips_v7_epki_import(key, p8, rows[i].saltLen,
+            rows[i].iterations, rows[i].reason);
+        if (res != expected) {
+            PRINT_ERR_MSG("Key with a %d byte salt and %d iterations gave %d, "
+                "expected %d", rows[i].saltLen, rows[i].iterations, res,
+                expected);
+            err = 1;
+        }
+    }
+    PKCS8_PRIV_KEY_INFO_free(p8);
+    EVP_PKEY_free(key);
+    BIO_free(input);
+
+    return err;
+}
+#endif
+
 #endif /* WP_FIPS_V7 */
 
 #ifdef WP_FIPS_DENY_LEGACY

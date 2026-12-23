@@ -53,6 +53,7 @@ openssl list -providers
 | SHA1 Signing | Blocked for signing (verification and hashing/digests still allowed) |
 | ECDSA Curves | P-256, P-384, P-521 only |
 | PBKDF2 Password | 14 bytes minimum |
+| PBKDF2 Iterations | 1,000 minimum in a FIPS v7 build |
 | DH Groups | FFDHE only (no MODP) |
 
 ### Run Your Tests
@@ -79,6 +80,8 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024  # Should fail
 | P-192 ECDSA | `unsupported` error | Use P-256 or larger |
 | SHA1 signing | Sign fails, verify works | Use SHA-256+ |
 | Short PBKDF2 password | `invalid salt length` | Use 14+ byte passwords |
+| Low PBKDF2 iteration count | Derive fails in a FIPS v7 build | Use 1,000 or more iterations |
+| Encrypted key with a short PBKDF2 salt or a low iteration count | Import fails in a FIPS v7 build | Re-encrypt the key with a 16+ byte salt and 1,000 or more iterations |
 | MODP DH groups | Group not available | Use FFDHE groups |
 
 ### Important Limitations
@@ -334,6 +337,10 @@ Encrypted-key import is restricted to PBES2/PBKDF2 with AES-CBC and a SHA-based
 PRF. Keys encrypted with DES/3DES, MD5-based password schemes, and traditional
 encrypted PEM are rejected before decryption. Traditional encrypted PEM uses
 MD5 for key derivation even when its cipher is AES.
+
+In a FIPS v7 build, encrypted-key import also requires a PBKDF2 salt of at
+least 128 bits and at least 1,000 iterations. OpenSSL releases before 3.2 wrote
+64-bit salts by default, so keys they encrypted need to be re-encrypted.
 
 A successful fetch is therefore not a capability check for these algorithms.
 Configure applications for TLS 1.2 or later and exclude 3DES cipher suites.
