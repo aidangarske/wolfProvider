@@ -117,6 +117,7 @@ typedef struct TEST_CASE {
 
 int test_logging(void *data);
 int test_ct_masks(void *data);
+int test_fips_v7_rejections(void *data);
 int test_fips_legacy_algorithms(void *data);
 int test_fips_legacy_kdfs(void *data);
 int test_fips_legacy_key_decrypt(void *data);

@@ -291,6 +291,29 @@ Always use `--distclean` when switching between production and testing builds:
 | MACs | HMAC, CMAC, GMAC |
 | KDFs | HKDF, PBKDF2, TLS1.3 KDF, TLS PRF |
 
+### FIPS v7 Parameter Rules
+
+The wolfCrypt FIPS v7.0.0 module completes some operations and reports them as
+not approved instead of refusing them. wolfProvider treats that result as a
+failure and does not expose a FIPS indicator parameter, so these fail when
+wolfProvider is built against that module:
+
+| Operation | Fails when |
+|-----------|------------|
+| AES-GCM encryption and decryption | IV shorter than 96 bits |
+| GMAC | IV shorter than 96 bits |
+| HKDF expand and TLS 1.3 KDF expand | Input key shorter than 112 bits |
+| PBKDF2 | Salt shorter than 128 bits |
+| ECDH | ANSI X9.63 key derivation is selected |
+
+The module makes these decisions, so `WP_ALLOW_NON_FIPS` does not change them.
+wolfProvider detects such a module at build time and defines `WP_FIPS_V7`. A
+FIPS Ready bundle built from earlier code is also numbered 7.0 and may enforce
+only some of these rules, or none, so do not rely on the version number alone.
+The list was checked against the v7.0.0 module. A later module may differ. When
+`WP_FIPS_V7` is defined, the unit test `test_fips_v7_rejections` checks every
+row against the module in use.
+
 ### Blocked
 
 | Category | Algorithms |

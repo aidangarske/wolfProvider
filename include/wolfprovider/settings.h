@@ -31,6 +31,17 @@
 #include <wolfssl/wolfcrypt/settings.h>
 #include <openssl/opensslv.h>
 
+/* A FIPS v7 or later module defines WC_HAVE_FIPS_INDICATOR in its fips.h. An
+ * older FIPS Ready bundle is numbered 7.0 as well and does not. */
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    /* types.h first: fips.h on its own skips wolfSSL's compatibility remaps. */
+    #include <wolfssl/wolfcrypt/types.h>
+    #include <wolfssl/wolfcrypt/fips.h>
+    #ifdef WC_HAVE_FIPS_INDICATOR
+        #define WP_FIPS_V7
+    #endif
+#endif
+
 /* wc_RNG_DRBG_Reseed is only reliably exported in non-FIPS >= 5.7.2 and FIPS
  * v6+. FIPS v5.x bundles are inconsistent (some keep it WOLFSSL_LOCAL), so use
  * the native reseed only where it's exported, else fall back to DRBG
