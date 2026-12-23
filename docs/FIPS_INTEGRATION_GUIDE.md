@@ -50,7 +50,7 @@ openssl list -providers
 | Restriction | Requirement |
 |-------------|-------------|
 | RSA Key Size | 2048 bits minimum |
-| SHA1 Signing | Blocked for signing (verification and hashing/digests still allowed) |
+| SHA1 Signing | Blocked for signing (verification and hashing/digests still allowed). A FIPS v7 build also blocks verification |
 | ECDSA Curves | P-256, P-384, P-521 only |
 | PBKDF2 Password | 14 bytes minimum |
 | DH Groups | FFDHE only (no MODP) |
@@ -77,7 +77,7 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024  # Should fail
 |-------|---------|----------|
 | RSA key too small | `unsupported` error | Use 2048+ bit keys |
 | P-192 ECDSA | `unsupported` error | Use P-256 or larger |
-| SHA1 signing | Sign fails, verify works | Use SHA-256+ |
+| SHA1 signing | Sign fails, verify works (verify also fails in a FIPS v7 build) | Use SHA-256+ |
 | Short PBKDF2 password | `invalid salt length` | Use 14+ byte passwords |
 | MODP DH groups | Group not available | Use FFDHE groups |
 
@@ -313,6 +313,13 @@ only some of these rules, or none, so do not rely on the version number alone.
 The list was checked against the v7.0.0 module. A later module may differ. When
 `WP_FIPS_V7` is defined, the unit test `test_fips_v7_rejections` checks every
 row against the module in use.
+
+When `WP_FIPS_V7` is defined, wolfProvider also refuses SHA-1 in signature
+verification, because the module cannot tell which hash produced a digest. This
+covers RSA PKCS #1 v1.5, RSA-PSS (the message digest and the MGF1 digest) and
+ECDSA whenever the digest is named. Input that is already hashed and passed
+without naming a digest is not checked. Building with `WP_ALLOW_NON_FIPS` lifts
+this check.
 
 ### Blocked
 
