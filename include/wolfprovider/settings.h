@@ -189,7 +189,13 @@
 #endif
 
 #ifndef NO_DH
-    #define WP_HAVE_DH
+    /* FIPS v7 and later build DH outside the module boundary, behind a
+     * runtime switch, so a WP_FIPS_MODULE_ONLY build of them leaves DH out. */
+    #include <wolfssl/wolfcrypt/dh.h>
+    #if !defined(WP_FIPS_MODULE_ONLY) || !FIPS_VERSION_GE(7,0) || \
+        !defined(WC_DH_HAVE_RUNTIME_ENABLEMENT)
+        #define WP_HAVE_DH
+    #endif
 #endif
 #ifndef NO_RSA
     #define WP_HAVE_RSA

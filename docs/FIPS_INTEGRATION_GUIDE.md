@@ -355,6 +355,12 @@ The flag is not set automatically. Kerberos needs all three algorithms, so they
 stay available in a FIPS build unless the flag is defined. It has no effect in
 a build without FIPS.
 
+With a FIPS module that has no DH service, such as v7, the flag also leaves out
+DH: the DH and DHX key types, DH key exchange and the FFDHE TLS groups. wolfSSL
+builds DH outside the boundary of that module, and only when it is configured
+with `--enable-dh`, which the build script does. A module with DH inside its
+boundary, such as v5, keeps DH with the flag defined.
+
 ---
 
 ## Troubleshooting

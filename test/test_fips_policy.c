@@ -349,6 +349,35 @@ int test_fips_legacy_key_decrypt(void* data)
 #endif /* WP_FIPS_DENY_LEGACY */
 
 #ifdef WP_FIPS_MODULE_ONLY
+#ifndef NO_DH
+/* DH is left out only where it is outside the module boundary: FIPS v7 and
+ * later, which carry the DH runtime switch. */
+static int test_fips_module_only_dh(void)
+{
+    int err = 0;
+    EVP_KEYMGMT* dh = EVP_KEYMGMT_fetch(wpLibCtx, "DH", NULL);
+    EVP_KEYMGMT* dhx = EVP_KEYMGMT_fetch(wpLibCtx, "DHX", NULL);
+    EVP_KEYEXCH* exch = EVP_KEYEXCH_fetch(wpLibCtx, "DH", NULL);
+
+#if FIPS_VERSION_GE(7,0) && defined(WC_DH_HAVE_RUNTIME_ENABLEMENT)
+    if ((dh != NULL) || (dhx != NULL) || (exch != NULL)) {
+        PRINT_ERR_MSG("DH is offered in a module-only build");
+        err = 1;
+    }
+#else
+    if ((dh == NULL) || (dhx == NULL) || (exch == NULL)) {
+        PRINT_ERR_MSG("DH is missing from a module-only build");
+        err = 1;
+    }
+#endif
+    EVP_KEYMGMT_free(dh);
+    EVP_KEYMGMT_free(dhx);
+    EVP_KEYEXCH_free(exch);
+
+    return err;
+}
+#endif
+
 /* A module-only build must not offer what the module has no service for. */
 int test_fips_module_only(void* data)
 {
@@ -392,6 +421,11 @@ int test_fips_module_only(void* data)
             err = 1;
         }
         EVP_CIPHER_free(cipher);
+    }
+#endif
+#ifndef NO_DH
+    if (err == 0) {
+        err = test_fips_module_only_dh();
     }
 #endif
     ERR_clear_error();

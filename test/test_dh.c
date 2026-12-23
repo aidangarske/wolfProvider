@@ -2638,6 +2638,12 @@ int test_dh_disabled(void *data)
         err = (wpProv == NULL) || (OSSL_PROVIDER_get_capabilities(wpProv,
             "TLS-GROUP", test_no_ffdhe_group, NULL) != 1);
     }
+#if !defined(NO_DH) && (!defined(WP_FIPS_MODULE_ONLY) || \
+    !FIPS_VERSION_GE(7,0) || !defined(WC_DH_HAVE_RUNTIME_ENABLEMENT))
+    /* wolfSSL has DH and nothing asks for it to be left out. */
+    PRINT_ERR_MSG("DH is missing from a build that should offer it");
+    err = 1;
+#endif
 
     return err;
 }
