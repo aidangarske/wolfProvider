@@ -287,9 +287,29 @@ Always use `--distclean` when switching between production and testing builds:
 | Digests | SHA-224, SHA-256, SHA-384, SHA-512, SHA3-* |
 | Symmetric | AES-128/192/256 (ECB, CBC, CTR, GCM, CCM) |
 | Asymmetric | RSA (2048+), ECDSA (P-256, P-384, P-521) |
-| Key Exchange | ECDH (P-256, P-384, P-521), DH (FFDHE-2048+) |
+| Key Exchange | ECDH (P-256, P-384, P-521), DH (FFDHE-2048+, not with FIPS v7) |
 | MACs | HMAC, CMAC, GMAC |
 | KDFs | HKDF, PBKDF2, TLS1.3 KDF, TLS PRF |
+
+### FIPS v7 Services Outside the Module
+
+The FIPS v7.0.0 module has no service for the following, although wolfProvider
+or wolfCrypt can compute them. A build with `WP_FIPS_V7` defined refuses them:
+
+| Service | What an application sees |
+|---------|--------------------------|
+| DH and DHX, including FFDHE groups in TLS | Not offered: the fetch fails |
+| X448 | Not offered: the fetch fails |
+| KBKDF, KRB5KDF, PKCS12KDF | The fetch works, creating a context fails |
+| AES-CBC-CTS | The fetch works, initialization fails |
+| RSA signatures with X9.31 or no padding | Setting the padding mode fails |
+
+Kerberos needs KBKDF or KRB5KDF and AES-CBC-CTS, so it does not work with FIPS
+v7. A PKCS#12 file with the traditional MAC needs PKCS12KDF. Create it with
+`openssl pkcs12 -export -nomac`, or read it with `-nomacver`.
+
+`WP_ALLOW_NON_FIPS` turns these refusals off. DH then also needs wolfSSL built
+with `--enable-dh`. Earlier FIPS modules are not affected.
 
 ### FIPS v7 Parameter Rules
 

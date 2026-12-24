@@ -190,7 +190,9 @@
     #define WP_HAVE_SSHKDF
 #endif
 
-#ifndef NO_DH
+/* FIPS v7 has no DH or X448 service. Not offering them keeps TLS from
+ * choosing a group that would then fail. */
+#if !defined(NO_DH) && (!defined(WP_FIPS_V7) || defined(WP_ALLOW_NON_FIPS))
     #define WP_HAVE_DH
 #endif
 #ifndef NO_RSA
@@ -233,7 +235,8 @@
 #ifdef HAVE_ED25519
      #define WP_HAVE_ED25519
 #endif
-#ifdef HAVE_CURVE448
+#if defined(HAVE_CURVE448) && \
+    (!defined(WP_FIPS_V7) || defined(WP_ALLOW_NON_FIPS))
      #define WP_HAVE_X448
 #endif
 #ifdef HAVE_ED448
