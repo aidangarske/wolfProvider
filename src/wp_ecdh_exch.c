@@ -248,7 +248,7 @@ static int wp_ecdh_kdf_derive(wp_EcdhCtx* ctx, unsigned char* key,
         int rc;
         rc = wc_X963_KDF(ctx->kdfMd, secret, (word32)secLen, ctx->ukm,
             (word32)ctx->ukmLen, key, (word32)ctx->keyLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_X963_KDF", rc);
             ok = 0;
         }
@@ -308,7 +308,7 @@ static int wp_ecdh_derive_secret(wp_EcdhCtx* ctx, unsigned char* secret,
         rc = wc_ecc_shared_secret(wp_ecc_get_key(ctx->key),
             wp_ecc_get_key(ctx->peer), secret, &len);
         PRIVATE_KEY_LOCK();
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_ecc_shared_secret", rc);
             ok = 0;
         }

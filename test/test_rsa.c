@@ -864,6 +864,11 @@ int test_rsa_sign_sha1(void *data)
     size_t rsaSigLen = 0;
     unsigned char buf[20];
     const unsigned char *p = rsa_key_der_2048;
+#ifdef WP_ALLOW_NON_FIPS
+    const int refused = 0;
+#else
+    const int refused = 1;
+#endif
 
     PRINT_MSG("Load RSA key");
     pkey = d2i_PrivateKey(EVP_PKEY_RSA, NULL, &p, sizeof(rsa_key_der_2048));
@@ -895,7 +900,7 @@ int test_rsa_sign_sha1(void *data)
         PRINT_MSG("Sign with wolfprovider");
         rsaSigLen = RSA_size(rsaKey);
         err = test_digest_sign(pkey, wpLibCtx, buf, sizeof(buf), "SHA-1",
-                              NULL, rsaSig, &rsaSigLen, 0, 0) != 1;
+                              NULL, rsaSig, &rsaSigLen, 0, 0) != refused;
     }
     EVP_PKEY_free(pkey);
 

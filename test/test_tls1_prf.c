@@ -548,7 +548,9 @@ int test_tls1_prf(void *data)
         ERR_clear_error();
         EVP_MD_free(md);
     }
-#elif defined(WP_HAVE_MD5_SHA1)
+#elif defined(WP_HAVE_MD5_SHA1) && \
+    (!defined(HAVE_FIPS) || FIPS_VERSION_LT(7,0))
+    /* The FIPS v7 module refuses the TLS 1.0 PRF in every build. */
     err = test_tls1_prf_md(EVP_md5_sha1());
 #endif
 #ifdef WP_HAVE_SHA256

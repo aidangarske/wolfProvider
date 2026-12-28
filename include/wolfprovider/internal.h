@@ -61,6 +61,14 @@
 #define WP_FIPS_PBKDF2_MIN_ITERATIONS   1000
 #define WP_FIPS_PBKDF2_MIN_SALT_LEN     16
 
+/* The module returns 1 when it completes a use that it does not approve. Only a
+ * WP_ALLOW_NON_FIPS build takes that as success. */
+#if defined(WC_HAVE_FIPS_INDICATOR) && defined(WP_ALLOW_NON_FIPS)
+#define WP_RC_OK(rc)            (((rc) == 0) || ((rc) == WC_FIPS_NOT_APPROVED))
+#else
+#define WP_RC_OK(rc)            ((rc) == 0)
+#endif
+
 /** Maximum supported digest name size. */
 #define WP_MAX_MD_NAME_SIZE     15
 /** Maximum supported cipher name size. */

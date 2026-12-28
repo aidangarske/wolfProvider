@@ -671,7 +671,7 @@ int wp_fips_sig_md_ok(enum wc_HashType hashType, int op, int rsa)
     if (!ok) {
         ok = wp_fips_service_ok("A signature with this digest");
     }
-#elif defined(HAVE_FIPS)
+#elif defined(HAVE_FIPS) && !defined(WP_ALLOW_NON_FIPS)
     (void)rsa;
     if ((hashType == WC_HASH_TYPE_SHA) && (op == EVP_PKEY_OP_SIGN)) {
         ok = 0;

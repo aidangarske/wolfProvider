@@ -136,7 +136,7 @@ static int wp_gmac_set_key(wp_GmacCtx* macCtx, const unsigned char *key,
         if (restart) {
             int rc = wc_GmacSetKey(&macCtx->gmac, macCtx->key,
                 (word32)macCtx->keyLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_GmacSetKey", rc);
                 ok = 0;
             }
@@ -301,7 +301,7 @@ static int wp_gmac_final(wp_GmacCtx* macCtx, unsigned char* out, size_t* outl,
         /* One-shot API for creating GMAC. */
         rc = wc_GmacUpdate(&macCtx->gmac, macCtx->iv, (word32)macCtx->ivLen,
             macCtx->data, (word32)macCtx->dataLen, out, AES_BLOCK_SIZE);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_GmacUpdate", rc);
             ok = 0;
         }
