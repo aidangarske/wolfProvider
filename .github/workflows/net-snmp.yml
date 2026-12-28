@@ -171,10 +171,10 @@ jobs:
           TESTOPTS="-e agentxperl"
           case "${{ matrix.net_snmp_ref }}/${{ matrix.fips_ref }}" in
             v5.8/FIPS)       TESTOPTS=""; export NET_SNMP_EXPECTED_FAILS=17 ;;
-            v5.8/FIPS-v7)    TESTOPTS=""; export NET_SNMP_EXPECTED_FAILS=24 ;;
+            v5.8/FIPS-v7)    TESTOPTS=""; export NET_SNMP_EXPECTED_FAILS=17 ;;
             v5.8/non-FIPS)   TESTOPTS=""; export NET_SNMP_EXPECTED_FAILS=24 ;;
             v5.9.3/FIPS)     export NET_SNMP_EXPECTED_FAILS=19 ;;
-            v5.9.3/FIPS-v7)  export NET_SNMP_EXPECTED_FAILS=26 ;;
+            v5.9.3/FIPS-v7)  export NET_SNMP_EXPECTED_FAILS=19 ;;
             v5.9.3/non-FIPS) export NET_SNMP_EXPECTED_FAILS=26 ;;
           esac
           make -j test TESTOPTS="$TESTOPTS" 2>&1 | tee net-snmp-test.log
