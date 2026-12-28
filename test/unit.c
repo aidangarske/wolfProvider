@@ -276,7 +276,7 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_tls1_prf, NULL),
     TEST_DECL(test_tls1_prf_dup, NULL),
 #endif
-#ifdef WP_HAVE_HKDF
+#if defined(WP_HAVE_HKDF) && !defined(TEST_FIPS_V7_REFUSED)
     TEST_DECL(test_hkdf, NULL),
     TEST_DECL(test_hkdf_dup, NULL),
 #endif

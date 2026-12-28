@@ -333,8 +333,8 @@ With wolfCrypt FIPS v7, these fail with an error:
 | ECDSA | SHA-1, SHA-512/224 and SHA-512/256 (sign and verify) |
 | DH and DSA | All, including FFDHE groups |
 | AES | GCM and GMAC IVs other than 96 and 128 bits, 13-byte CCM nonces, GCM tags under 96 bits, CTS, SIV, key wrap with padding or a custom check value |
-| KDFs | KBKDF, KRB5KDF, PKCS12KDF, X9.63 KDF, PBKDF1, scrypt, HKDF with SHA-1 or SHA-224, TLS 1.0 PRF, TLS 1.2 without extended master secret |
-| PBKDF2 | Salt under 128 bits, fewer than 1,000 iterations, output under 112 bits |
+| KDFs | HKDF, TLS 1.3 KDF with SHA-512, KBKDF, KRB5KDF, PKCS12KDF, X9.63 KDF, PBKDF1, scrypt, TLS 1.0 PRF, TLS 1.2 without extended master secret |
+| PBKDF2 | SHA-512/224 and SHA-512/256, salt under 128 bits, fewer than 1,000 iterations, output under 112 bits |
 | Other | MD2, MD4, MD5, RIPEMD-160, BLAKE2, SM3, SM4, DES, 3DES, RC4, ChaCha20, Poly1305, Camellia, KMAC |
 
 Any other operation that is outside the FIPS module boundary, or that wolfCrypt

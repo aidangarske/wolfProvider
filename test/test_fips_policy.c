@@ -315,7 +315,9 @@ int test_fips_v7_rejections(void* data)
         { "GMAC with a 64-bit IV", 8, 12, FIPS_V7_GMAC },
 #endif
 #ifdef WP_HAVE_HKDF
+    #ifdef WP_ALLOW_NON_FIPS
         { "HKDF expand with a 104-bit key", 13, 14, FIPS_V7_HKDF_EXPAND },
+    #endif
         { "TLS13-KDF expand with a 104-bit key", 13, 14,
           FIPS_V7_TLS13_KDF_EXPAND },
 #endif
@@ -662,7 +664,7 @@ int test_fips_legacy_kdfs(void* data)
 {
     int err = 0;
     (void)data;
-#ifdef WP_HAVE_HKDF
+#if defined(WP_HAVE_HKDF) && !defined(TEST_FIPS_V7_REFUSED)
     err = test_fips_kdf_digest("HKDF", "MD5");
 #endif
 #ifdef WP_HAVE_PBE
@@ -854,6 +856,9 @@ static int test_fips_v7_kdf_services(void)
 #endif
 #ifdef WP_HAVE_PBE
         "PKCS12KDF",
+#endif
+#ifdef WP_HAVE_HKDF
+        "HKDF",
 #endif
         NULL
     };
@@ -1455,6 +1460,90 @@ static int test_fips_v7_ecdh_curves(void)
 }
 #endif
 
+#if defined(WP_HAVE_HKDF) || defined(WP_HAVE_PBE)
+static int test_fips_v7_kdf_digests(void)
+{
+    static const struct {
+        const char* kdf;
+        const char* md;
+        size_t keyLen;
+        int expected;
+    } rows[] = {
+#ifdef WP_HAVE_HKDF
+        { "TLS13-KDF", "SHA2-256", 32, TEST_V7_APPROVED },
+        { "TLS13-KDF", "SHA2-384", 48, TEST_V7_APPROVED },
+        { "TLS13-KDF", "SHA2-512", 64, TEST_V7_REFUSED },
+#endif
+#ifdef WP_HAVE_PBE
+        { "PBKDF2", "SHA2-512", 32, TEST_V7_APPROVED },
+    #ifdef WP_HAVE_SHA512_224
+        { "PBKDF2", "SHA2-512/224", 32, TEST_V7_REFUSED },
+    #endif
+    #ifdef WP_HAVE_SHA512_256
+        { "PBKDF2", "SHA2-512/256", 32, TEST_V7_REFUSED },
+    #endif
+#endif
+    };
+    unsigned char key[64], out[32];
+    char mode[] = "EXPAND_ONLY", prefix[] = "tls13 ", label[] = "derived";
+    uint64_t iter = 1000;
+    OSSL_PARAM params[7];
+    EVP_KDF* kdf;
+    EVP_KDF_CTX* ctx;
+#ifdef WP_HAVE_HKDF
+    EVP_PKEY_CTX* pctx;
+#endif
+    size_t i, n;
+    int err = 0;
+
+    test_fips_v7_fill(key, sizeof(key));
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        n = 0;
+        params[n++] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST,
+            (char*)rows[i].md, 0);
+        if (strcmp(rows[i].kdf, "PBKDF2") == 0) {
+            params[n++] = OSSL_PARAM_construct_octet_string(
+                OSSL_KDF_PARAM_PASSWORD, key, rows[i].keyLen);
+            params[n++] = OSSL_PARAM_construct_octet_string(
+                OSSL_KDF_PARAM_SALT, key, 16);
+            params[n++] = OSSL_PARAM_construct_uint64(OSSL_KDF_PARAM_ITER,
+                &iter);
+        }
+        else {
+            params[n++] = OSSL_PARAM_construct_utf8_string(
+                OSSL_KDF_PARAM_MODE, mode, 0);
+            params[n++] = OSSL_PARAM_construct_octet_string(
+                OSSL_KDF_PARAM_KEY, key, rows[i].keyLen);
+            params[n++] = OSSL_PARAM_construct_octet_string(
+                OSSL_KDF_PARAM_PREFIX, prefix, sizeof(prefix) - 1);
+            params[n++] = OSSL_PARAM_construct_octet_string(
+                OSSL_KDF_PARAM_LABEL, label, sizeof(label) - 1);
+            params[n++] = OSSL_PARAM_construct_octet_string(
+                OSSL_KDF_PARAM_DATA, key, rows[i].keyLen);
+        }
+        params[n] = OSSL_PARAM_construct_end();
+        kdf = EVP_KDF_fetch(wpLibCtx, rows[i].kdf, NULL);
+        ctx = EVP_KDF_CTX_new(kdf);
+        PRINT_MSG("%s with %s", rows[i].kdf, rows[i].md);
+        ERR_clear_error();
+        err |= test_fips_v7_use(rows[i].kdf, (ctx != NULL) &&
+            (EVP_KDF_derive(ctx, out, sizeof(out), params) == 1),
+            rows[i].expected);
+        EVP_KDF_CTX_free(ctx);
+        EVP_KDF_free(kdf);
+    }
+#ifdef WP_HAVE_HKDF
+    pctx = EVP_PKEY_CTX_new_from_name(wpLibCtx, "HKDF", NULL);
+    ERR_clear_error();
+    err |= test_fips_v7_use("HKDF through EVP_PKEY",
+        (pctx != NULL) && (EVP_PKEY_derive_init(pctx) == 1), TEST_V7_REFUSED);
+    EVP_PKEY_CTX_free(pctx);
+#endif
+
+    return err;
+}
+#endif
+
 /* The module completes these uses, but does not approve them. */
 int test_fips_v7_not_approved(void* data)
 {
@@ -1476,6 +1565,9 @@ int test_fips_v7_not_approved(void* data)
 #if defined(WP_HAVE_ECDH) && defined(WP_HAVE_EC_P224) && \
     defined(WP_HAVE_EC_P256)
     err |= test_fips_v7_ecdh_curves();
+#endif
+#if defined(WP_HAVE_HKDF) || defined(WP_HAVE_PBE)
+    err |= test_fips_v7_kdf_digests();
 #endif
     ERR_clear_error();
 
