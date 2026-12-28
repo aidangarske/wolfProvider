@@ -95,6 +95,25 @@ jobs:
           path: nginx
           ref: ${{ matrix.nginx_ref }}
 
+      - name: Checkout OSP
+        uses: actions/checkout@v4
+        with:
+          repository: wolfssl/osp
+          path: osp
+          fetch-depth: 1
+
+      - name: Apply OSP nginx patch
+        run: |
+          RC=0
+          PATCH=$($GITHUB_WORKSPACE/scripts/resolve-osp-patch.sh $GITHUB_WORKSPACE/osp nginx ${{ matrix.nginx_ref }} ${{ matrix.wolfssl_ref }} ${{ matrix.fips_ref == 'FIPS' && '--fips' || '' }}) || RC=$?
+          if [ $RC -eq 0 ]; then
+            cd nginx && patch -p1 < "$PATCH"
+          elif [ $RC -eq 1 ]; then
+            echo "no OSP nginx patch for ${{ matrix.nginx_ref }}, skipping"
+          else
+            exit $RC
+          fi
+
       - name: Build nginx
         working-directory: nginx
         run: |

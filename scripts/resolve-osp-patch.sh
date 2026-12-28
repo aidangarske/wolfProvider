@@ -20,10 +20,12 @@ set -euo pipefail
 #                          v5.9.X -> -wolfssl-5.9.1-, then universal
 #                          master/other -> universal
 #   --fips: prefer the -wolfprov-fips.patch, else fall back to -wolfprov.patch
+#
+# Exit status: 0 with the path on stdout, 1 when there is no patch, 2 on bad use.
 
 if [ $# -lt 4 ] || [ $# -gt 5 ]; then
     echo "Usage: $0 <osp-dir> <project> <projectversion> <wolfssl_ref> [--fips]" >&2
-    exit 1
+    exit 2
 fi
 
 OSP_DIR="$1"
