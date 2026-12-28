@@ -157,6 +157,10 @@ static int wp_rsakem_init(wp_RsaKemCtx* ctx, wp_Rsa* rsa,
 {
     int ok = 1;
 
+    if (!wp_fips_service_ok("RSASVE")) {
+        return 0;
+    }
+
     ctx->operation = operation;
 
     WP_CHECK_FIPS_ALGO(WP_CAST_ALGO_RSA);

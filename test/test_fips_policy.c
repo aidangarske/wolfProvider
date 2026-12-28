@@ -1171,6 +1171,67 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
 #endif
 
 #ifdef WP_HAVE_RSA
+static int test_fips_v7_rsa_crypt(EVP_PKEY* key, int bits)
+{
+    static const int pads[] = {
+        RSA_PKCS1_PADDING, RSA_PKCS1_OAEP_PADDING, RSA_NO_PADDING
+    };
+    unsigned char in[512], out[512];
+    unsigned char secret[512];
+    size_t i, outLen, secretLen, sz = ((size_t)bits + 7) / 8;
+    EVP_PKEY_CTX* ctx;
+    int dir, done, err = 0;
+
+    /* A leading zero keeps the input below the modulus. */
+    memset(in, 0x5a, sizeof(in));
+    in[0] = 0;
+    for (i = 0; i < sizeof(pads) / sizeof(pads[0]); i++) {
+        for (dir = 0; dir < 2; dir++) {
+            ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
+            outLen = sizeof(out);
+            ERR_clear_error();
+            PRINT_MSG("RSA-%d %s, padding %d", bits,
+                dir ? "decryption" : "encryption", pads[i]);
+            if (dir == 0) {
+                done = (EVP_PKEY_encrypt_init(ctx) == 1) &&
+                    (EVP_PKEY_CTX_set_rsa_padding(ctx, pads[i]) == 1) &&
+                    (EVP_PKEY_encrypt(ctx, out, &outLen, in,
+                        (pads[i] == RSA_NO_PADDING) ? sz : 16) == 1);
+            }
+            else {
+                done = (EVP_PKEY_decrypt_init(ctx) == 1) &&
+                    (EVP_PKEY_CTX_set_rsa_padding(ctx, pads[i]) == 1) &&
+                    (EVP_PKEY_decrypt(ctx, out, &outLen, in, sz) == 1);
+            }
+            err |= test_fips_v7_use("RSA encryption or decryption", done,
+                ((dir == 1) && (pads[i] == RSA_NO_PADDING) && ((bits == 3072) ||
+                (bits == 4096))) ? TEST_V7_APPROVED : TEST_V7_REFUSED);
+            EVP_PKEY_CTX_free(ctx);
+        }
+    }
+    for (dir = 0; dir < 2; dir++) {
+        ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
+        outLen = sizeof(out);
+        secretLen = sizeof(secret);
+        ERR_clear_error();
+        if (dir == 0) {
+            done = (EVP_PKEY_encapsulate_init(ctx, NULL) == 1) &&
+                (EVP_PKEY_CTX_set_kem_op(ctx, "RSASVE") == 1) &&
+                (EVP_PKEY_encapsulate(ctx, out, &outLen, secret,
+                    &secretLen) == 1);
+        }
+        else {
+            done = (EVP_PKEY_decapsulate_init(ctx, NULL) == 1) &&
+                (EVP_PKEY_CTX_set_kem_op(ctx, "RSASVE") == 1) &&
+                (EVP_PKEY_decapsulate(ctx, secret, &secretLen, in, sz) == 1);
+        }
+        err |= test_fips_v7_use("RSASVE", done, TEST_V7_REFUSED);
+        EVP_PKEY_CTX_free(ctx);
+    }
+
+    return err;
+}
+
 /* A decoded 3070-bit key only records 384 bytes, so its bits are counted. */
 static int test_fips_v7_rsa(void)
 {
@@ -1200,6 +1261,7 @@ static int test_fips_v7_rsa(void)
             expected = (bits[i] != 3070) ? TEST_V7_APPROVED : TEST_V7_REFUSED;
             err |= test_fips_v7_sig(wpKey, "SHA2-256", RSA_PKCS1_PADDING, NULL,
                 expected, expected);
+            err |= test_fips_v7_rsa_crypt(wpKey, (int)bits[i]);
         }
         EVP_PKEY_free(wpKey);
         EVP_PKEY_free(key);

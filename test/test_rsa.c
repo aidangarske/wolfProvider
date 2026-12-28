@@ -4627,6 +4627,7 @@ typedef struct {
     int       err;
 } WP_CONC_ARG;
 
+#ifndef TEST_FIPS_V7_REFUSED
 /* RSASVE encapsulate then decapsulate, checking the secret round-trips. */
 static int test_rsa_conc_kem(EVP_PKEY *pkey)
 {
@@ -4679,6 +4680,7 @@ static int test_rsa_conc_kem(EVP_PKEY *pkey)
 
     return err;
 }
+#endif /* !TEST_FIPS_V7_REFUSED */
 
 #ifdef WOLFSSL_RSA_KEY_CHECK
 /* Pairwise check runs wc_CheckRsaKey() through wp_rsa_validate(). */
@@ -4704,7 +4706,9 @@ static void* test_rsa_conc_worker(void *arg)
     unsigned char hash[32];
     unsigned char msg[32];
     unsigned char sig[WP_CONC_RSA_SZ];
+#ifndef TEST_FIPS_V7_REFUSED
     unsigned char ct[WP_CONC_RSA_SZ];
+#endif
     unsigned char nopad[WP_CONC_RSA_SZ];
     size_t sigLen;
     int err = 0;
@@ -4740,6 +4744,7 @@ static void* test_rsa_conc_worker(void *arg)
                 "SHA256", EVP_sha256(), sig, sigLen, RSA_PKCS1_PSS_PADDING, 0);
         }
 #endif /* WP_HAVE_SHA256 */
+#ifndef TEST_FIPS_V7_REFUSED
         if (err == 0) {
             err = test_pkey_enc(a->pkey, wpLibCtx, msg, sizeof(msg), ct,
                 sizeof(ct), RSA_PKCS1_PADDING, NULL, NULL);
@@ -4763,6 +4768,7 @@ static void* test_rsa_conc_worker(void *arg)
         if (err == 0) {
             err = test_rsa_conc_kem(a->pkey);
         }
+#endif /* !TEST_FIPS_V7_REFUSED */
 #if defined(WP_HAVE_SHA256) && defined(TEST_RSA_X931_NO_PAD_SIG)
         if (err == 0) {
             sigLen = sizeof(sig);
@@ -4790,6 +4796,7 @@ static void* test_rsa_conc_worker(void *arg)
                 sigLen, RSA_NO_PADDING, NULL, NULL);
         }
 #endif
+#ifndef TEST_FIPS_V7_REFUSED
         if (err == 0) {
             err = test_pkey_enc(a->pkey, wpLibCtx, nopad, sizeof(nopad), ct,
                 sizeof(ct), RSA_NO_PADDING, NULL, NULL);
@@ -4798,6 +4805,7 @@ static void* test_rsa_conc_worker(void *arg)
             err = test_pkey_dec(a->pkey, wpLibCtx, nopad, sizeof(nopad), ct,
                 sizeof(ct), RSA_NO_PADDING, NULL, NULL);
         }
+#endif /* !TEST_FIPS_V7_REFUSED */
     }
 
     a->err = err;

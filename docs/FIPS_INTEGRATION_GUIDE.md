@@ -327,7 +327,7 @@ With wolfCrypt FIPS v7, these fail with an error:
 
 | Category | Not available |
 |----------|---------------|
-| RSA | Key sizes other than 2048, 3072 and 4096 bits |
+| RSA | Key sizes other than 2048, 3072 and 4096 bits, encryption, decryption with OAEP or PKCS#1 padding, unpadded decryption with a 2048-bit key, RSASVE, TLS RSA key exchange |
 | RSA signatures | SHA-1 (sign and verify), X9.31 and unpadded signatures, PSS salt longer than the hash |
 | Curves | P-192, secp256k1, Brainpool, X25519, X448, ECDH with the X9.63 KDF |
 | ECDSA | SHA-1 (sign and verify) |

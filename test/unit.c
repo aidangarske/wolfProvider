@@ -456,9 +456,11 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_rsa_sign_verify_x931, NULL),
 #endif
     TEST_DECL(test_rsa_verify_short_sig, NULL),
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_rsa_enc_dec_pkcs1, NULL),
     TEST_DECL(test_rsa_enc_dec_oaep, NULL),
     TEST_DECL(test_rsa_enc_dec_nopad, NULL),
+#endif
     TEST_DECL(test_rsa_pkey_keygen, NULL),
     TEST_DECL(test_rsa_pkey_invalid_key_size, NULL),
 #ifndef WOLFPROV_QUICKTEST
@@ -486,9 +488,13 @@ TEST_CASE test_case[] = {
 #endif
     TEST_DECL(test_rsa_null_init, NULL),
     TEST_DECL(test_rsa_param_prefix_match, NULL),
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_rsa_kem_prefix_match, NULL),
+#endif
     TEST_DECL(test_rsa_pss_mgf1_get_params, NULL),
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_rsa_kem, NULL),
+#endif
     TEST_DECL(test_rsa_key_integrity, NULL),
     TEST_DECL(test_rsa_concurrent_ops, NULL),
     TEST_DECL(test_rsa_encoder_import_object, NULL),
