@@ -64,7 +64,7 @@
 /* The module returns 1 when it completes a use that it does not approve. Only a
  * WP_ALLOW_NON_FIPS build takes that as success. */
 #if defined(WC_HAVE_FIPS_INDICATOR) && defined(WP_ALLOW_NON_FIPS)
-#define WP_RC_OK(rc)            (((rc) == 0) || ((rc) == WC_FIPS_NOT_APPROVED))
+#define WP_RC_OK(rc)            ((unsigned int)(rc) <= WC_FIPS_NOT_APPROVED)
 #else
 #define WP_RC_OK(rc)            ((rc) == 0)
 #endif
