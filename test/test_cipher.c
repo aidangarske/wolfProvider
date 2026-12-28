@@ -2175,7 +2175,12 @@ int test_aes_xts(void *data)
 {
     int err = 0;
     /* Block-aligned, ciphertext-stealing and sector lengths. */
-    static const int lens[] = { 16, 17, 31, 32, 33, 512, 513, 4096 };
+    static const int lens[] = {
+        16, 32, 512, 4096,
+    #ifndef TEST_FIPS_V7_REFUSED
+        17, 31, 33, 513
+    #endif
+    };
     const aes_xts_vec *v;
     EVP_CIPHER *ocipher;
     EVP_CIPHER *wcipher;

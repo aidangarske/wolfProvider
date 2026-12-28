@@ -1732,6 +1732,51 @@ static int test_fips_v7_cmac_lens(void)
 }
 #endif
 
+#if defined(WP_HAVE_AESXTS) || defined(WP_HAVE_AESCFB)
+static int test_fips_v7_block_lens(void)
+{
+    static const struct {
+        const char* name;
+        int len;
+        int expected;
+    } rows[] = {
+#ifdef WP_HAVE_AESXTS
+        { "AES-128-XTS", 16, TEST_V7_APPROVED },
+        { "AES-128-XTS", 17, TEST_V7_REFUSED },
+        { "AES-256-XTS", 31, TEST_V7_REFUSED },
+        { "AES-256-XTS", 32, TEST_V7_APPROVED },
+#endif
+    };
+    unsigned char key[64], iv[16], in[32], out[32];
+    EVP_CIPHER* cipher;
+    EVP_CIPHER_CTX* ctx;
+    size_t i;
+    int enc, len, done, err = 0;
+
+    test_fips_v7_fill(key, sizeof(key));
+    test_fips_v7_fill(iv, sizeof(iv));
+    test_fips_v7_fill(in, sizeof(in));
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        for (enc = 0; enc < 2; enc++) {
+            cipher = EVP_CIPHER_fetch(wpLibCtx, rows[i].name, NULL);
+            ctx = EVP_CIPHER_CTX_new();
+            PRINT_MSG("%s %s of %d bytes", rows[i].name,
+                enc ? "encryption" : "decryption", rows[i].len);
+            ERR_clear_error();
+            done = (cipher != NULL) && (ctx != NULL) &&
+                (EVP_CipherInit_ex2(ctx, cipher, key, iv, enc, NULL) == 1) &&
+                (EVP_CipherUpdate(ctx, out, &len, in, rows[i].len) == 1) &&
+                (EVP_CipherFinal_ex(ctx, out + len, &len) == 1);
+            err |= test_fips_v7_use(rows[i].name, done, rows[i].expected);
+            EVP_CIPHER_CTX_free(ctx);
+            EVP_CIPHER_free(cipher);
+        }
+    }
+
+    return err;
+}
+#endif
+
 /* The module completes these uses, but does not approve them. */
 int test_fips_v7_not_approved(void* data)
 {
@@ -1756,6 +1801,9 @@ int test_fips_v7_not_approved(void* data)
 #endif
 #if defined(WP_HAVE_HKDF) || defined(WP_HAVE_PBE)
     err |= test_fips_v7_kdf_digests();
+#endif
+#if defined(WP_HAVE_AESXTS) || defined(WP_HAVE_AESCFB)
+    err |= test_fips_v7_block_lens();
 #endif
 #ifdef WP_HAVE_CMAC
     err |= test_fips_v7_cmac_lens();
