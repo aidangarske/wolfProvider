@@ -2267,7 +2267,7 @@ static int test_fips_v7_tls_groups(void)
     return err;
 }
 
-static EVP_PKEY* test_fips_v7_import(EVP_PKEY* key)
+static EVP_PKEY* test_fips_v7_import(EVP_PKEY* key, int* err)
 {
     unsigned char* der = NULL;
     const unsigned char* p;
@@ -2278,6 +2278,10 @@ static EVP_PKEY* test_fips_v7_import(EVP_PKEY* key)
         p = der;
         imported = d2i_AutoPrivateKey_ex(NULL, &p, len, wpLibCtx, NULL);
         OPENSSL_clear_free(der, (size_t)len);
+    }
+    else {
+        PRINT_ERR_MSG("OpenSSL did not encode the key");
+        *err = 1;
     }
 
     return imported;
@@ -2329,7 +2333,7 @@ static int test_fips_v7_key_types(void)
         }
 
         if (rows[i].import) {
-            wpKey = test_fips_v7_import(key);
+            wpKey = test_fips_v7_import(key, &err);
             reason = test_fips_v7_not_supported();
         }
         else {

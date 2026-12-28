@@ -271,7 +271,7 @@ static int wp_hmac_set_key(wp_HmacCtx* macCtx, const unsigned char* key,
 
         #ifdef WP_HMAC_MD5
             OPENSSL_cleanse(macCtx->md5Key, sizeof(macCtx->md5Key));
-            macCtx->keyType = macCtx->type;
+            macCtx->keyType = WC_HASH_TYPE_NONE;
             if (macCtx->type == WC_HASH_TYPE_MD5) {
                 rc = wp_hmac_md5_set_key(macCtx);
             }
@@ -279,6 +279,11 @@ static int wp_hmac_set_key(wp_HmacCtx* macCtx, const unsigned char* key,
         #endif
             rc = wc_HmacSetKey(&macCtx->hmac, macCtx->type, macCtx->key,
                 (word32)macCtx->keyLen);
+        #ifdef WP_HMAC_MD5
+            if (rc == 0) {
+                macCtx->keyType = macCtx->type;
+            }
+        #endif
             if (rc != 0) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_HmacSetKey", rc);
                 /* A refused key must not be picked up by a later init. */
@@ -380,7 +385,8 @@ static int wp_hmac_init(wp_HmacCtx* macCtx, const unsigned char* key,
         if (macCtx->type == WC_HASH_TYPE_MD5) {
             macCtx->size = WC_MD5_DIGEST_SIZE;
             if (ok && (key == NULL) && (macCtx->key != NULL) &&
-                    (wp_hmac_md5_set_key(macCtx) != 0)) {
+                    (wp_hmac_md5_start(&macCtx->md5, macCtx->md5Key,
+                        0x36) != 0)) {
                 ok = 0;
             }
         }
