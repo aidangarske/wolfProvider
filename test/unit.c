@@ -518,7 +518,7 @@ TEST_CASE test_case[] = {
     #ifdef WP_HAVE_ECKEYGEN
         TEST_DECL(test_eckeygen_p224, NULL),
     #endif
-    #ifdef WP_HAVE_ECDH
+    #if defined(WP_HAVE_ECDH) && !defined(TEST_FIPS_V7_REFUSED)
     #ifdef WP_HAVE_ECKEYGEN
         TEST_DECL(test_ecdh_p224_keygen, NULL),
     #endif

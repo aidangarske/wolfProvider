@@ -97,6 +97,24 @@ static const unsigned char ed448_pub_key_raw[] = {
 };
 #endif /* WP_HAVE_ED448 */
 
+/* Check a good signature. FIPS v7 approves Ed448 for signing only. */
+static int test_ecx_wp_verify(EVP_PKEY *pkey, unsigned char *msg,
+    size_t msgLen, unsigned char *sig, size_t sigLen)
+{
+    int err;
+
+    ERR_clear_error();
+    err = test_digest_verify(pkey, wpLibCtx, msg, msgLen, NULL, NULL, sig,
+        sigLen, 0, 0);
+#ifdef TEST_FIPS_V7_REFUSED
+    if (EVP_PKEY_is_a(pkey, "ED448")) {
+        err = (err != 1) || !test_fips_v7_not_supported();
+    }
+#endif
+
+    return err;
+}
+
 static int sign_verify(unsigned char* sig, size_t sigLen,
     EVP_PKEY *pkey, const char* name)
 {
@@ -116,8 +134,7 @@ static int sign_verify(unsigned char* sig, size_t sigLen,
     }
     if (err == 0) {
         PRINT_MSG("Verify with WolfProvider (%s)", name);
-        err = test_digest_verify(pkey, wpLibCtx, buf, bufLen, NULL, NULL, sig,
-                                sigLen, 0, 0);
+        err = test_ecx_wp_verify(pkey, buf, bufLen, sig, sigLen);
     }
     if (err == 0) {
         PRINT_MSG("Verify bad signature with WolfProvider (%s)", name);
@@ -700,8 +717,8 @@ int test_ecx_sign_verify_raw_pub(void *data)
         }
         if (err == 0) {
             PRINT_MSG("Verify with WolfProvider (%s)", types[i].name);
-            err = test_digest_verify(pkey_wolf, wpLibCtx, buf, bufLen, NULL,
-                                    NULL, types[i].sig, types[i].sigLen, 0, 0);
+            err = test_ecx_wp_verify(pkey_wolf, buf, bufLen, types[i].sig,
+                                    types[i].sigLen);
         }
 
         /* Verify bad signature with the public keys */
@@ -1311,8 +1328,7 @@ int test_ecx_dup(void *data)
                                         NULL, NULL, sig, &sigLen, 0, 0);
             }
             if (err == 0) {
-                err = test_digest_verify(pkey, wpLibCtx, msg, sizeof(msg),
-                                          NULL, NULL, sig, sigLen, 0, 0);
+                err = test_ecx_wp_verify(pkey, msg, sizeof(msg), sig, sigLen);
             }
         }
 
@@ -1424,8 +1440,8 @@ static int wp_ecx_shared_verify(wp_ecx_shared_args* w)
 {
     unsigned char msg[] = WP_ECX_SHARED_MSG;
 
-    return test_digest_verify(w->verifyKey, wpLibCtx, msg, sizeof(msg) - 1,
-        NULL, NULL, w->vsig, w->vsigLen, 0, 0);
+    return test_ecx_wp_verify(w->verifyKey, msg, sizeof(msg) - 1, w->vsig,
+        w->vsigLen);
 }
 
 static void* wp_ecx_shared_key_thread(void* arg)

@@ -830,7 +830,7 @@ int test_fips_legacy_key_decrypt(void* data)
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
 
 /* Returns 1 when the errors queued since the last clear name a refusal. */
-static int test_fips_v7_not_supported(void)
+int test_fips_v7_not_supported(void)
 {
     unsigned long code;
     int found = 0;
@@ -983,7 +983,8 @@ static int test_fips_v7_tls_group(const OSSL_PARAM params[], void* arg)
 
     (void)arg;
     return (p != NULL) && OSSL_PARAM_get_utf8_string_ptr(p, &name) &&
-        (strcmp(name, "x448") != 0) && (strncmp(name, "ffdhe", 5) != 0);
+        (strcmp(name, "x448") != 0) && (strncmp(name, "ffdhe", 5) != 0) &&
+        (strcmp(name, "secp224r1") != 0) && (strcmp(name, "P-224") != 0);
 }
 
 /* The module has none of these services. DH and X448 are not offered, so TLS
@@ -1013,7 +1014,7 @@ int test_fips_v7_services(void* data)
     }
     if (OSSL_PROVIDER_get_capabilities(wpProv, "TLS-GROUP",
             test_fips_v7_tls_group, NULL) != 1) {
-        PRINT_ERR_MSG("FIPS v7 build advertises a DH or X448 TLS group");
+        PRINT_ERR_MSG("FIPS v7 build advertises a refused TLS group");
         err = 1;
     }
     ERR_clear_error();
@@ -1125,13 +1126,14 @@ static int test_fips_v7_iv_lens(void)
 }
 #endif
 
-#if defined(WP_HAVE_RSA) || defined(WP_HAVE_ECDSA)
+#if defined(WP_HAVE_RSA) || defined(WP_HAVE_ECDSA) || defined(WP_HAVE_ED448)
 /* Verify an OpenSSL signature with wolfProvider, then sign with it. */
 static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
     const char* mgf1, int verify, int sign)
 {
     static const unsigned char msg[] = "FIPS v7 signature";
     enum { OSSL_SIGN, WP_VERIFY, WP_SIGN };
+    const char* name = (md != NULL) ? md : "Ed448";
     unsigned char sig[600];
     size_t sigLen = 0;
     EVP_MD_CTX* ctx;
@@ -1166,8 +1168,8 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
         else if (ok) {
             ok = EVP_DigestSign(ctx, sig, &sigLen, msg, sizeof(msg)) == 1;
         }
-        PRINT_MSG("%s with padding %d, step %d: %d", md, pad, op, ok);
-        err |= test_fips_v7_use(md, ok, (op == OSSL_SIGN) ?
+        PRINT_MSG("%s with padding %d, step %d: %d", name, pad, op, ok);
+        err |= test_fips_v7_use(name, ok, (op == OSSL_SIGN) ?
             TEST_V7_APPROVED : ((op == WP_VERIFY) ? verify : sign));
         EVP_MD_CTX_free(ctx);
     }
@@ -1408,6 +1410,51 @@ static int test_fips_v7_ecdsa(void)
 }
 #endif
 
+#ifdef WP_HAVE_ED448
+static int test_fips_v7_ed448(void)
+{
+    EVP_PKEY* key = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "ED448");
+    int err = (key == NULL);
+
+    if (!err) {
+        err = test_fips_v7_sig(key, NULL, 0, NULL, TEST_V7_REFUSED,
+            TEST_V7_APPROVED);
+    }
+
+    EVP_PKEY_free(key);
+    return err;
+}
+#endif
+
+#if defined(WP_HAVE_ECDH) && defined(WP_HAVE_EC_P224) && \
+    defined(WP_HAVE_EC_P256)
+static int test_fips_v7_ecdh_curves(void)
+{
+    static const char* const curves[] = { "P-256", "P-224" };
+    unsigned char secret[32];
+    size_t i, len;
+    EVP_PKEY* key;
+    EVP_PKEY_CTX* ctx;
+    int done, err = 0;
+
+    for (i = 0; i < sizeof(curves) / sizeof(curves[0]); i++) {
+        key = EVP_PKEY_Q_keygen(wpLibCtx, NULL, "EC", curves[i]);
+        ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
+        len = sizeof(secret);
+        ERR_clear_error();
+        done = (EVP_PKEY_derive_init(ctx) == 1) &&
+            (EVP_PKEY_derive_set_peer(ctx, key) == 1) &&
+            (EVP_PKEY_derive(ctx, secret, &len) == 1);
+        err |= test_fips_v7_use(curves[i], done,
+            (i == 0) ? TEST_V7_APPROVED : TEST_V7_REFUSED);
+        EVP_PKEY_CTX_free(ctx);
+        EVP_PKEY_free(key);
+    }
+
+    return err;
+}
+#endif
+
 /* The module completes these uses, but does not approve them. */
 int test_fips_v7_not_approved(void* data)
 {
@@ -1422,6 +1469,13 @@ int test_fips_v7_not_approved(void* data)
 #endif
 #if defined(WP_HAVE_ECDSA) && defined(WP_HAVE_EC_P256)
     err |= test_fips_v7_ecdsa();
+#endif
+#ifdef WP_HAVE_ED448
+    err |= test_fips_v7_ed448();
+#endif
+#if defined(WP_HAVE_ECDH) && defined(WP_HAVE_EC_P224) && \
+    defined(WP_HAVE_EC_P256)
+    err |= test_fips_v7_ecdh_curves();
 #endif
     ERR_clear_error();
 

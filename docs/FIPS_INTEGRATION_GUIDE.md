@@ -329,7 +329,7 @@ With wolfCrypt FIPS v7, these fail with an error:
 |----------|---------------|
 | RSA | Key sizes other than 2048, 3072 and 4096 bits, encryption, decryption with OAEP or PKCS#1 padding, unpadded decryption with a 2048-bit key, RSASVE, TLS RSA key exchange |
 | RSA signatures | SHA-1, SHA-512/224, SHA-512/256 and SHA-3 (sign and verify), X9.31 and unpadded signatures, PSS salt longer than the hash, PSS with a different MGF1 hash, PKCS#1 with no digest set unless the input is a SHA-2 DigestInfo |
-| Curves | P-192, secp256k1, Brainpool, X25519, X448, ECDH with the X9.63 KDF |
+| Curves | P-192, secp256k1, Brainpool, X25519, X448, ECDH with P-224 or the X9.63 KDF, Ed448 verify |
 | ECDSA | SHA-1, SHA-512/224 and SHA-512/256 (sign and verify) |
 | DH and DSA | All, including FFDHE groups |
 | AES | GCM and GMAC IVs other than 96 and 128 bits, 13-byte CCM nonces, GCM tags under 96 bits, CTS, SIV, key wrap with padding or a custom check value |
