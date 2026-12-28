@@ -304,6 +304,9 @@ static int test_fips_v7_run(int op, size_t arg)
     return res;
 }
 
+/* The approved form is refused as well. */
+#define FIPS_V7_NO_FORM     ((size_t)-1)
+
 /* Each row must work with the second value. The module completes the first one
  * as not approved, which is a failure unless WP_ALLOW_NON_FIPS is defined. */
 int test_fips_v7_rejections(void* data)
@@ -319,6 +322,9 @@ int test_fips_v7_rejections(void* data)
 #ifdef WP_HAVE_HKDF
     #ifdef WP_ALLOW_NON_FIPS
         { "HKDF expand with a 104-bit key", 13, 14, FIPS_V7_HKDF_EXPAND },
+    #else
+        { "HKDF expand with a 104-bit key", 13, FIPS_V7_NO_FORM,
+          FIPS_V7_HKDF_EXPAND },
     #endif
         { "TLS13-KDF expand with a 104-bit key", 13, 14,
           FIPS_V7_TLS13_KDF_EXPAND },
@@ -341,7 +347,8 @@ int test_fips_v7_rejections(void* data)
 
     (void)data;
     for (i = 0; rows[i].name != NULL; i++) {
-        if (test_fips_v7_run(rows[i].op, rows[i].approved) != 1) {
+        if ((rows[i].approved != FIPS_V7_NO_FORM) &&
+                (test_fips_v7_run(rows[i].op, rows[i].approved) != 1)) {
             PRINT_ERR_MSG("FIPS v7 approved form failed for: %s",
                 rows[i].name);
             err = 1;
@@ -849,6 +856,19 @@ int test_fips_legacy_key_decrypt(void* data)
 #define TEST_V7_APPROVED    1
 /* Refused, and the module may refuse it with WP_ALLOW_NON_FIPS as well. */
 #define TEST_V7_MODULE      2
+/* Not in this wolfSSL build, so WP_ALLOW_NON_FIPS cannot bring it back. */
+#define TEST_V7_ABSENT      3
+
+#if defined(WP_FIPS_DENY_LEGACY) || defined(WP_HAVE_MD5)
+    #define TEST_V7_MD5     TEST_V7_REFUSED
+#else
+    #define TEST_V7_MD5     TEST_V7_ABSENT
+#endif
+#if defined(WP_FIPS_DENY_LEGACY) || defined(WP_HAVE_DES3CBC)
+    #define TEST_V7_DES3    TEST_V7_REFUSED
+#else
+    #define TEST_V7_DES3    TEST_V7_ABSENT
+#endif
 
 /* Returns 1 when the errors queued since the last clear name a refusal. */
 int test_fips_v7_not_supported(void)
@@ -867,7 +887,7 @@ int test_fips_v7_not_supported(void)
 /* Judge a use and report it for scripts/test-non-fips-flag.sh. */
 static int test_fips_v7_use(int done, int expected, const char* fmt, ...)
 {
-    static const char* const kinds[] = { "flag", "approved", "module" };
+    static const char* const kinds[] = { "flag", "approved", "module", "flag" };
     int reason = test_fips_v7_not_supported();
     char name[80];
     va_list args;
@@ -877,13 +897,14 @@ static int test_fips_v7_use(int done, int expected, const char* fmt, ...)
     vsnprintf(name, sizeof(name), fmt, args);
     va_end(args);
 #ifdef WP_ALLOW_NON_FIPS
-    err = (!done) && (expected != TEST_V7_MODULE);
+    err = (expected == TEST_V7_ABSENT) ? done :
+        ((!done) && (expected != TEST_V7_MODULE));
 #else
     err = (done != (expected == TEST_V7_APPROVED)) ||
         ((expected != TEST_V7_APPROVED) && !reason);
 #endif
     printf("FIPS policy: %s: %s: %s\n", kinds[expected], name,
-        done ? "works" : "refused");
+        done ? "works" : ((expected == TEST_V7_ABSENT) ? "absent" : "refused"));
     if (err) {
         PRINT_ERR_MSG("FIPS v7 policy is wrong for %s: done=%d reason=%d", name,
             done, reason);
@@ -1163,6 +1184,20 @@ static int test_fips_v7_iv_lens(void)
 
 #if defined(WP_HAVE_RSA) || defined(WP_HAVE_ED448) || \
     (defined(WP_HAVE_ECDSA) && defined(WP_HAVE_EC_P256))
+/* wolfProvider rounds the size of an RSA key up to whole bytes. */
+static int test_fips_v7_key_bits(EVP_PKEY* key)
+{
+    BIGNUM* n = NULL;
+    int bits = EVP_PKEY_get_bits(key);
+
+    if (EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_RSA_N, &n) == 1) {
+        bits = BN_num_bits(n);
+    }
+    BN_free(n);
+
+    return bits;
+}
+
 /* Verify an OpenSSL signature with wolfProvider, then sign with it. */
 static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
     const char* mgf1, int verify, int sign)
@@ -1170,6 +1205,7 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
     static const unsigned char msg[] = "FIPS v7 signature";
     enum { OSSL_SIGN, WP_VERIFY, WP_SIGN };
     const char* name = (md != NULL) ? md : "Ed448";
+    int bits = test_fips_v7_key_bits(key);
     unsigned char sig[600];
     size_t sigLen = 0;
     EVP_MD_CTX* ctx;
@@ -1214,7 +1250,7 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
         if (op != OSSL_SIGN) {
             err |= test_fips_v7_use(ok, (op == WP_VERIFY) ? verify : sign,
                 "%s %s, %d-bit key, padding %d%s%s", name,
-                (op == WP_VERIFY) ? "verify" : "sign", EVP_PKEY_get_bits(key),
+                (op == WP_VERIFY) ? "verify" : "sign", bits,
                 pad, (mgf1 != NULL) ? ", MGF1 " : "",
                 (mgf1 != NULL) ? mgf1 : "");
         }
@@ -1291,9 +1327,15 @@ static int test_fips_v7_rsa_crypt(EVP_PKEY* key, int bits)
                     ((pads[i] != RSA_PKCS1_WITH_TLS_PADDING) ||
                      (EVP_PKEY_CTX_set_params(ctx, params) == 1)) &&
                     (EVP_PKEY_decrypt(ctx, out, &outLen, enc, sz) == 1);
-                /* TLS padding returns a random secret instead of an error. */
-                done = done && (outLen == inLen) &&
-                    (memcmp(out, in, inLen) == 0);
+                if (done && ((outLen != inLen) ||
+                        (memcmp(out, in, inLen) != 0))) {
+                    done = 0;
+                    /* TLS padding gives a random secret instead of an error. */
+                    if (pads[i] != RSA_PKCS1_WITH_TLS_PADDING) {
+                        PRINT_ERR_MSG("RSA-%d decrypted to other data", bits);
+                        err = 1;
+                    }
+                }
             }
             err |= test_fips_v7_use(done, ((dir == 1) &&
                 (pads[i] == RSA_NO_PADDING) && ((bits == 3072) ||
@@ -1835,7 +1877,6 @@ static int test_fips_v7_block_lens(void)
 }
 #endif
 
-#if defined(WP_FIPS_DENY_LEGACY) || defined(WP_HAVE_MD5)
 /* The first call MACs in two updates, the second reuses the key and the third
  * finishes a copied context. */
 static int test_fips_v7_hmac_md5(const unsigned char* key, size_t keyLen,
@@ -1905,7 +1946,7 @@ static int test_fips_v7_md5(void)
     ERR_clear_error();
     err = test_fips_v7_use((EVP_Digest("abc", 3, out, &outLen, md,
         NULL) == 1) && (outLen == sizeof(abc)) &&
-        (memcmp(out, abc, sizeof(abc)) == 0), TEST_V7_REFUSED, "MD5");
+        (memcmp(out, abc, sizeof(abc)) == 0), TEST_V7_MD5, "MD5");
     EVP_MD_free(md);
     for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
         memset(key, rows[i].fill, sizeof(key));
@@ -1914,15 +1955,13 @@ static int test_fips_v7_md5(void)
         }
         ERR_clear_error();
         err |= test_fips_v7_use(test_fips_v7_hmac_md5(key, rows[i].keyLen,
-            rows[i].msg, rows[i].mac), TEST_V7_REFUSED,
+            rows[i].msg, rows[i].mac), TEST_V7_MD5,
             "HMAC-MD5 with a %zu-byte key", rows[i].keyLen);
     }
 
     return err;
 }
-#endif
 
-#if defined(WP_FIPS_DENY_LEGACY) || defined(WP_HAVE_DES3CBC)
 /* wolfProvider encrypts and OpenSSL checks the result. */
 static int test_fips_v7_des3(void)
 {
@@ -1941,11 +1980,12 @@ static int test_fips_v7_des3(void)
         (EVP_EncryptInit_ex2(ctx, cipher, key, iv, NULL) == 1) &&
         (EVP_EncryptUpdate(ctx, out, &len, in, sizeof(in)) == 1) &&
         (EVP_EncryptFinal_ex(ctx, out + len, &fin) == 1);
-    err = test_fips_v7_use(done, TEST_V7_REFUSED, "3DES-CBC");
+    err = test_fips_v7_use(done, TEST_V7_DES3, "3DES-CBC");
     if (done && ((EVP_CIPHER_CTX_reset(ctx) != 1) ||
             (EVP_DecryptInit_ex2(ctx, check, key, iv, NULL) != 1) ||
             (EVP_DecryptUpdate(ctx, back, &backLen, out, len + fin) != 1) ||
             (EVP_DecryptFinal_ex(ctx, back + backLen, &fin) != 1) ||
+            (backLen + fin != (int)sizeof(in)) ||
             (memcmp(back, in, sizeof(in)) != 0))) {
         PRINT_ERR_MSG("OpenSSL decrypted 3DES-CBC to other data");
         err = 1;
@@ -1956,7 +1996,6 @@ static int test_fips_v7_des3(void)
     EVP_CIPHER_free(cipher);
     return err;
 }
-#endif
 
 /* The module completes these uses, but does not approve them. */
 int test_fips_v7_not_approved(void* data)
@@ -1964,12 +2003,8 @@ int test_fips_v7_not_approved(void* data)
     int err = 0;
 
     (void)data;
-#if defined(WP_FIPS_DENY_LEGACY) || defined(WP_HAVE_MD5)
     err |= test_fips_v7_md5();
-#endif
-#if defined(WP_FIPS_DENY_LEGACY) || defined(WP_HAVE_DES3CBC)
     err |= test_fips_v7_des3();
-#endif
 #if defined(WP_HAVE_AESGCM) || defined(WP_HAVE_AESCCM) || defined(WP_HAVE_GMAC)
     err |= test_fips_v7_iv_lens();
 #endif

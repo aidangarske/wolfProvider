@@ -68,6 +68,8 @@ typedef struct wp_HmacCtx {
 #ifdef WP_HMAC_MD5
     /** Inner hash of HMAC-MD5. */
     wc_Md5 md5;
+    /** HMAC-MD5 key, hashed when longer than a block and zero padded. */
+    unsigned char md5Key[WC_MD5_BLOCK_SIZE];
 #endif
 } wp_HmacCtx;
 
@@ -131,36 +133,50 @@ static void wp_hmac_free(wp_HmacCtx* macCtx)
 /**
  * Start an MD5 hash with the HMAC key block, each byte XORed with a pad.
  *
- * @param [out] md5     MD5 object to initialize.
- * @param [in]  key     HMAC key.
- * @param [in]  keyLen  Length of key in bytes.
- * @param [in]  pad     Inner or outer pad byte of RFC 2104.
+ * @param [out] md5  MD5 object to initialize.
+ * @param [in]  key  HMAC key block.
+ * @param [in]  pad  Inner or outer pad byte of RFC 2104.
  * @return  0 on success, a wolfCrypt error otherwise.
  */
 static int wp_hmac_md5_start(wc_Md5* md5, const unsigned char* key,
-    size_t keyLen, unsigned char pad)
+    unsigned char pad)
 {
     unsigned char block[WC_MD5_BLOCK_SIZE];
     size_t i;
-    int rc = 0;
+    int rc;
 
-    XMEMSET(block, 0, sizeof(block));
-    if (keyLen > sizeof(block)) {
-        rc = wc_Md5Hash(key, (word32)keyLen, block);
-    }
-    else {
-        XMEMCPY(block, key, keyLen);
-    }
     for (i = 0; i < sizeof(block); i++) {
-        block[i] ^= pad;
+        block[i] = key[i] ^ pad;
     }
-    if (rc == 0) {
-        rc = wc_InitMd5_ex(md5, NULL, INVALID_DEVID);
-    }
+    rc = wc_InitMd5_ex(md5, NULL, INVALID_DEVID);
     if (rc == 0) {
         rc = wc_Md5Update(md5, block, sizeof(block));
     }
     OPENSSL_cleanse(block, sizeof(block));
+
+    return rc;
+}
+
+/**
+ * Make the HMAC-MD5 key block from the cached key and start the inner hash.
+ *
+ * @param [in, out] macCtx  HMAC context object.
+ * @return  0 on success, a wolfCrypt error otherwise.
+ */
+static int wp_hmac_md5_set_key(wp_HmacCtx* macCtx)
+{
+    int rc = 0;
+
+    XMEMSET(macCtx->md5Key, 0, sizeof(macCtx->md5Key));
+    if (macCtx->keyLen > sizeof(macCtx->md5Key)) {
+        rc = wc_Md5Hash(macCtx->key, (word32)macCtx->keyLen, macCtx->md5Key);
+    }
+    else {
+        XMEMCPY(macCtx->md5Key, macCtx->key, macCtx->keyLen);
+    }
+    if (rc == 0) {
+        rc = wp_hmac_md5_start(&macCtx->md5, macCtx->md5Key, 0x36);
+    }
 
     return rc;
 }
@@ -179,9 +195,10 @@ static int wp_hmac_md5_final(wp_HmacCtx* macCtx, unsigned char* out)
     int rc;
 
     XMEMSET(&outer, 0, sizeof(outer));
-    rc = wc_Md5Final(&macCtx->md5, digest);
+    rc = (macCtx->key == NULL) ? BAD_FUNC_ARG :
+        wc_Md5Final(&macCtx->md5, digest);
     if (rc == 0) {
-        rc = wp_hmac_md5_start(&outer, macCtx->key, macCtx->keyLen, 0x5c);
+        rc = wp_hmac_md5_start(&outer, macCtx->md5Key, 0x5c);
     }
     if (rc == 0) {
         rc = wc_Md5Update(&outer, digest, sizeof(digest));
@@ -190,8 +207,7 @@ static int wp_hmac_md5_final(wp_HmacCtx* macCtx, unsigned char* out)
         rc = wc_Md5Final(&outer, out);
     }
     if (rc == 0) {
-        rc = wp_hmac_md5_start(&macCtx->md5, macCtx->key, macCtx->keyLen,
-            0x36);
+        rc = wp_hmac_md5_start(&macCtx->md5, macCtx->md5Key, 0x36);
     }
     wc_Md5Free(&outer);
     OPENSSL_cleanse(&outer, sizeof(outer));
@@ -268,8 +284,7 @@ static int wp_hmac_set_key(wp_HmacCtx* macCtx, const unsigned char* key,
 
         #ifdef WP_HMAC_MD5
             if (macCtx->type == WC_HASH_TYPE_MD5) {
-                rc = wp_hmac_md5_start(&macCtx->md5, macCtx->key,
-                    macCtx->keyLen, 0x36);
+                rc = wp_hmac_md5_set_key(macCtx);
             }
             else
         #endif
@@ -316,6 +331,7 @@ static wp_HmacCtx* wp_hmac_dup(wp_HmacCtx* src)
          * wc_HmacCopy is not available in all wolfSSL versions. */
         XMEMCPY(&dst->hmac, &src->hmac, sizeof(Hmac));
 #ifdef WP_HMAC_MD5
+        XMEMCPY(dst->md5Key, src->md5Key, sizeof(dst->md5Key));
         if ((src->type == WC_HASH_TYPE_MD5) &&
                 (wc_Md5Copy(&src->md5, &dst->md5) != 0)) {
             ok = 0;

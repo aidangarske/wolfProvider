@@ -156,7 +156,6 @@ jobs:
           wolfssl_hit: ${{ steps.deps.outputs.wolfssl_hit }}
 
       - name: Test with WP_ALLOW_NON_FIPS off and on
-        if: matrix.wolfssl_extra_opts == '--enable-des3'
         run: ./scripts/test-non-fips-flag.sh
 
       - name: Run FIPS Command Tests
