@@ -646,6 +646,11 @@ static int wp_aes_stream_doit(wp_AesStreamCtx *ctx, unsigned char *out,
 #endif
 #ifdef WP_HAVE_AESCFB
     if (ctx->mode == EVP_CIPH_CFB_MODE) {
+        /* Data is output before the end is known, so every call is checked. */
+        if (((inLen % AES_BLOCK_SIZE) != 0) &&
+                (!wp_fips_service_ok("AES-CFB128 with a partial block"))) {
+            ok = 0;
+        }
         XMEMCPY(&ctx->aes.reg, ctx->iv, ctx->ivLen);
         while (ok && (inLen > 0)) {
             /* Cap chunk to largest word32 multiple of AES_BLOCK_SIZE so the

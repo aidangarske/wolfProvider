@@ -305,6 +305,22 @@ static int test_cipher_enc_dec(void *data, const char *cipher, int keyLen,
 
 /******************************************************************************/
 
+/* FIPS v7 only allows CFB data in whole blocks. */
+static int test_stream_step(const EVP_CIPHER *cipher)
+{
+    int step = 1;
+
+#ifdef TEST_FIPS_V7_REFUSED
+    if (EVP_CIPHER_get_mode(cipher) == EVP_CIPH_CFB_MODE) {
+        step = 16;
+    }
+#else
+    (void)cipher;
+#endif
+
+    return step;
+}
+
 static int test_stream_enc(const EVP_CIPHER *cipher,
                            unsigned char *key, unsigned char *iv,
                            unsigned char *msg, int len, unsigned char *enc,
@@ -316,9 +332,10 @@ static int test_stream_enc(const EVP_CIPHER *cipher,
     int encLen;
     int i;
     int j;
+    int step = test_stream_step(cipher);
 
     err = (ctx = EVP_CIPHER_CTX_new()) == NULL;
-    for (i = 1; (err == 0) && (i <= (int)len); i++) {
+    for (i = step; (err == 0) && (i <= (int)len); i += step) {
         eLen = 0;
         err = EVP_EncryptInit(ctx, cipher, key, iv) != 1;
 
@@ -362,9 +379,10 @@ static int test_stream_dec(const EVP_CIPHER *cipher,
     int decLen = 0;
     int i;
     int j;
+    int step = test_stream_step(cipher);
 
     err = (ctx = EVP_CIPHER_CTX_new()) == NULL;
-    for (i = 1; (err == 0) && (i <= (int)encLen); i++) {
+    for (i = step; (err == 0) && (i <= (int)encLen); i += step) {
         dLen = 0;
         err = EVP_DecryptInit(ctx, cipher, key, iv) != 1;
 
@@ -402,7 +420,7 @@ static int test_stream_enc_dec(void *data, const char *cipher, int keyLen,
     int ivLen, int msgLen, int pad)
 {
     int err = 0;
-    unsigned char msg[16] = "Test pattern";
+    unsigned char msg[32] = "Test pattern";
     unsigned char key[32];
     unsigned char iv[16];
     unsigned char enc[sizeof(msg) + 16];
@@ -1040,13 +1058,20 @@ int test_aes256_ctr_stream(void *data)
 
 #ifdef WP_HAVE_AESCFB
 
+#ifdef TEST_FIPS_V7_REFUSED
+    #define TEST_CFB_LEN(len)   32
+#else
+    #define TEST_CFB_LEN(len)   (len)
+#endif
+
 int test_aes128_cfb_stream(void *data)
 {
     int err;
 
     err = test_stream_enc_dec(data, "AES-128-CFB", 16, 16, 16, 0);
     if (err == 0)
-        err = test_stream_enc_dec(data, "AES-128-CFB", 16, 16, 1, 0);
+        err = test_stream_enc_dec(data, "AES-128-CFB", 16, 16,
+            TEST_CFB_LEN(1), 0);
 
     return err;
 }
@@ -1057,9 +1082,11 @@ int test_aes192_cfb_stream(void *data)
 {
     int err;
 
-    err = test_stream_enc_dec(data, "AES-192-CFB", 24, 16, 15, 0);
+    err = test_stream_enc_dec(data, "AES-192-CFB", 24, 16,
+        TEST_CFB_LEN(15), 0);
     if (err == 0)
-        err = test_stream_enc_dec(data, "AES-192-CFB", 24, 16, 2, 0);
+        err = test_stream_enc_dec(data, "AES-192-CFB", 24, 16,
+            TEST_CFB_LEN(2), 0);
 
     return err;
 }
@@ -1070,9 +1097,11 @@ int test_aes256_cfb_stream(void *data)
 {
     int err;
 
-    err = test_stream_enc_dec(data, "AES-256-CFB", 32, 16, 14, 0);
+    err = test_stream_enc_dec(data, "AES-256-CFB", 32, 16,
+        TEST_CFB_LEN(14), 0);
     if (err == 0)
-        err = test_stream_enc_dec(data, "AES-256-CFB", 32, 16, 3, 0);
+        err = test_stream_enc_dec(data, "AES-256-CFB", 32, 16,
+            TEST_CFB_LEN(3), 0);
 
     return err;
 }

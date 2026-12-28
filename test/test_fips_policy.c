@@ -1746,6 +1746,12 @@ static int test_fips_v7_block_lens(void)
         { "AES-256-XTS", 31, TEST_V7_REFUSED },
         { "AES-256-XTS", 32, TEST_V7_APPROVED },
 #endif
+#ifdef WP_HAVE_AESCFB
+        { "AES-128-CFB", 15, TEST_V7_REFUSED },
+        { "AES-128-CFB", 16, TEST_V7_APPROVED },
+        { "AES-256-CFB", 17, TEST_V7_REFUSED },
+        { "AES-256-CFB", 32, TEST_V7_APPROVED },
+#endif
     };
     unsigned char key[64], iv[16], in[32], out[32];
     EVP_CIPHER* cipher;
