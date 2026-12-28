@@ -20,6 +20,7 @@
 
 #include "unit.h"
 
+#include <openssl/err.h>
 #include <openssl/store.h>
 #include <openssl/core_names.h>
 #include <openssl/param_build.h>
