@@ -1119,6 +1119,97 @@ static int test_fips_v7_iv_lens(void)
 }
 #endif
 
+#ifdef WP_HAVE_RSA
+/* Verify an OpenSSL signature with wolfProvider, then sign with it. */
+static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
+    const char* mgf1, int verify, int sign)
+{
+    static const unsigned char msg[] = "FIPS v7 signature";
+    enum { OSSL_SIGN, WP_VERIFY, WP_SIGN };
+    unsigned char sig[600];
+    size_t sigLen = 0;
+    EVP_MD_CTX* ctx;
+    EVP_PKEY_CTX* pctx;
+    int op, ok, err = 0;
+
+    for (op = OSSL_SIGN; op <= WP_SIGN; op++) {
+        ctx = EVP_MD_CTX_new();
+        pctx = NULL;
+        ERR_clear_error();
+        if (op == WP_VERIFY) {
+            ok = EVP_DigestVerifyInit_ex(ctx, &pctx, md, wpLibCtx, NULL, key,
+                NULL) == 1;
+        }
+        else {
+            sigLen = sizeof(sig);
+            ok = EVP_DigestSignInit_ex(ctx, &pctx, md,
+                (op == WP_SIGN) ? wpLibCtx : osslLibCtx, NULL, key, NULL) == 1;
+        }
+        if (ok && (pad != 0)) {
+            ok = EVP_PKEY_CTX_set_rsa_padding(pctx, pad) == 1;
+        }
+        if (ok && (pad == RSA_PKCS1_PSS_PADDING)) {
+            ok = EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, 20) == 1;
+        }
+        if (ok && (mgf1 != NULL)) {
+            ok = EVP_PKEY_CTX_set_rsa_mgf1_md_name(pctx, mgf1, NULL) == 1;
+        }
+        if (ok && (op == WP_VERIFY)) {
+            ok = EVP_DigestVerify(ctx, sig, sigLen, msg, sizeof(msg)) == 1;
+        }
+        else if (ok) {
+            ok = EVP_DigestSign(ctx, sig, &sigLen, msg, sizeof(msg)) == 1;
+        }
+        PRINT_MSG("%s with padding %d, step %d: %d", md, pad, op, ok);
+        err |= test_fips_v7_use(md, ok, (op == OSSL_SIGN) ?
+            TEST_V7_APPROVED : ((op == WP_VERIFY) ? verify : sign));
+        EVP_MD_CTX_free(ctx);
+    }
+
+    return err;
+}
+#endif
+
+#ifdef WP_HAVE_RSA
+/* A decoded 3070-bit key only records 384 bytes, so its bits are counted. */
+static int test_fips_v7_rsa(void)
+{
+    static const size_t bits[] = { 2048, 3070, 3072, 4096 };
+    EVP_PKEY* key;
+    EVP_PKEY* wpKey;
+    unsigned char* der;
+    const unsigned char* p;
+    size_t i;
+    int derLen, expected, err = 0;
+
+    for (i = 0; i < sizeof(bits) / sizeof(bits[0]); i++) {
+        der = NULL;
+        wpKey = NULL;
+        key = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "RSA", bits[i]);
+        derLen = (key != NULL) ? i2d_PrivateKey(key, &der) : 0;
+        if (derLen > 0) {
+            p = der;
+            wpKey = d2i_AutoPrivateKey_ex(NULL, &p, derLen, wpLibCtx, NULL);
+        }
+        PRINT_MSG("RSA with a %zu-bit key", bits[i]);
+        if (wpKey == NULL) {
+            PRINT_ERR_MSG("Failed to load a %zu-bit RSA key", bits[i]);
+            err = 1;
+        }
+        else {
+            expected = (bits[i] != 3070) ? TEST_V7_APPROVED : TEST_V7_REFUSED;
+            err |= test_fips_v7_sig(wpKey, "SHA2-256", RSA_PKCS1_PADDING, NULL,
+                expected, expected);
+        }
+        EVP_PKEY_free(wpKey);
+        EVP_PKEY_free(key);
+        OPENSSL_free(der);
+    }
+
+    return err;
+}
+#endif
+
 /* The module completes these uses, but does not approve them. */
 int test_fips_v7_not_approved(void* data)
 {
@@ -1127,6 +1218,9 @@ int test_fips_v7_not_approved(void* data)
     (void)data;
 #if defined(WP_HAVE_AESGCM) || defined(WP_HAVE_AESCCM) || defined(WP_HAVE_GMAC)
     err |= test_fips_v7_iv_lens();
+#endif
+#ifdef WP_HAVE_RSA
+    err |= test_fips_v7_rsa();
 #endif
     ERR_clear_error();
 

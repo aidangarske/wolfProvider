@@ -427,6 +427,9 @@ static int wp_rsa_check_key_size_int(int keySize, int allow1024)
 /**
  * Check the RSA key size is valid.
  *
+ * The FIPS v7 module refuses sizes under 2048 bits itself. It takes every even
+ * size over that, but only approves 3072 and 4096.
+ *
  * @param [in] rsa        RSA key object.
  * @param [in] allow1024  Whether to allow 1024-bit RSA keys.
  * @return  1 when valid.
@@ -434,7 +437,20 @@ static int wp_rsa_check_key_size_int(int keySize, int allow1024)
  */
 int wp_rsa_check_key_size(wp_Rsa* rsa, int allow1024)
 {
-    return wp_rsa_check_key_size_int(rsa->bits, allow1024);
+    int ok = wp_rsa_check_key_size_int(rsa->bits, allow1024);
+
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    if (ok) {
+        /* A decoded key only records its size in whole bytes. */
+        int bits = mp_count_bits(&rsa->key.n);
+
+        if ((bits > 2048) && (bits != 3072) && (bits != 4096)) {
+            ok = wp_fips_service_ok("RSA with this key size");
+        }
+    }
+#endif
+
+    return ok;
 }
 
 /**
