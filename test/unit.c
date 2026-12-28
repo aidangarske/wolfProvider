@@ -731,6 +731,9 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_mldsa_pubonly_sign_fails, NULL),
     TEST_DECL(test_mldsa_import_mismatched_pubpriv, NULL),
     TEST_DECL(test_mldsa_empty_message, NULL),
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    TEST_DECL(test_mldsa_sign_limit, NULL),
+#endif
     TEST_DECL(test_mldsa_reinit_null_key, NULL),
     TEST_DECL(test_mldsa_encode_decode, NULL),
     TEST_DECL(test_mldsa_x509_sign_verify, NULL),
