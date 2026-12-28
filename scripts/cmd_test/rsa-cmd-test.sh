@@ -131,6 +131,7 @@ sign_rsa() {
     echo "Signing data with standard RSA..."
     $OPENSSL_BIN pkeyutl -sign -inkey "$key_file" \
         ${provider_args} -passin pass: \
+        -rawin -digest sha256 \
         -in "$data_file" \
         -out "$sig_file"
     return $?
@@ -146,6 +147,7 @@ verify_rsa() {
     echo "Verifying standard RSA signature..."
     $OPENSSL_BIN pkeyutl -verify -pubin -inkey "$pub_key_file" \
         ${provider_args} -passin pass: \
+        -rawin -digest sha256 \
         -in "$data_file" \
         -sigfile "$sig_file"
     return $?

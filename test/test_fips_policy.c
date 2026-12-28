@@ -1024,6 +1024,12 @@ int test_fips_v7_services(void* data)
 /* What the module or wolfProvider does with a use. */
 #define TEST_V7_REFUSED     0
 #define TEST_V7_APPROVED    1
+/* Refused by the module, which queues no reason. FIPS Ready allows these. */
+#ifdef WC_HAVE_FIPS_INDICATOR
+    #define TEST_V7_MODULE  2
+#else
+    #define TEST_V7_MODULE  TEST_V7_APPROVED
+#endif
 
 static int test_fips_v7_use(const char* name, int done, int expected)
 {
@@ -1119,7 +1125,7 @@ static int test_fips_v7_iv_lens(void)
 }
 #endif
 
-#ifdef WP_HAVE_RSA
+#if defined(WP_HAVE_RSA) || defined(WP_HAVE_ECDSA)
 /* Verify an OpenSSL signature with wolfProvider, then sign with it. */
 static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
     const char* mgf1, int verify, int sign)
@@ -1232,6 +1238,104 @@ static int test_fips_v7_rsa_crypt(EVP_PKEY* key, int bits)
     return err;
 }
 
+static int test_fips_v7_rsa_sigs(EVP_PKEY* key)
+{
+    static const struct {
+        const char* md;
+        int expected;
+    } rows[] = {
+        { "SHA2-224", TEST_V7_APPROVED }, { "SHA2-256", TEST_V7_APPROVED },
+        { "SHA2-384", TEST_V7_APPROVED }, { "SHA2-512", TEST_V7_APPROVED },
+#ifdef WP_HAVE_SHA512_224
+        { "SHA2-512/224", TEST_V7_REFUSED },
+#endif
+#ifdef WP_HAVE_SHA512_256
+        { "SHA2-512/256", TEST_V7_REFUSED },
+#endif
+#ifdef WP_HAVE_SHA3_256
+        { "SHA3-256", TEST_V7_REFUSED },
+#endif
+    };
+    size_t i;
+    int err = 0;
+
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        err |= test_fips_v7_sig(key, rows[i].md, RSA_PKCS1_PADDING, NULL,
+            rows[i].expected, rows[i].expected);
+        err |= test_fips_v7_sig(key, rows[i].md, RSA_PKCS1_PSS_PADDING, NULL,
+            rows[i].expected, rows[i].expected);
+    }
+    err |= test_fips_v7_sig(key, "SHA2-256", RSA_PKCS1_PSS_PADDING, "SHA2-512",
+        TEST_V7_REFUSED, TEST_V7_MODULE);
+
+    return err;
+}
+
+/* With no digest named, only the DigestInfo of an approved hash may be used. */
+static int test_fips_v7_rsa_raw(EVP_PKEY* key)
+{
+    static const struct {
+        const char* name;
+        unsigned char hdr[19];
+        size_t len;
+        int expected;
+    } rows[] = {
+        { "SHA2-256 DigestInfo", { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60,
+          0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04,
+          0x20 }, 51, TEST_V7_APPROVED },
+        { "SHA2-512 DigestInfo", { 0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60,
+          0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04,
+          0x40 }, 83, TEST_V7_APPROVED },
+        { "SHA3-256 DigestInfo", { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60,
+          0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08, 0x05, 0x00, 0x04,
+          0x20 }, 51, TEST_V7_REFUSED },
+        { "Truncated DigestInfo", { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60,
+          0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04,
+          0x20 }, 50, TEST_V7_REFUSED },
+        { "Digest alone", { 0x01 }, 32, TEST_V7_REFUSED },
+        { "MD5 and SHA-1 digests", { 0x01 }, 36, TEST_V7_REFUSED }
+    };
+    unsigned char tbs[83], sig[512], out[512];
+    size_t i, sigLen, outLen;
+    EVP_PKEY_CTX* ctx;
+    int op, ok, err = 0;
+
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        test_fips_v7_fill(tbs, sizeof(tbs));
+        memcpy(tbs, rows[i].hdr, sizeof(rows[i].hdr));
+        sigLen = sizeof(sig);
+        ctx = EVP_PKEY_CTX_new_from_pkey(osslLibCtx, key, NULL);
+        if ((EVP_PKEY_sign_init(ctx) != 1) ||
+                (EVP_PKEY_sign(ctx, sig, &sigLen, tbs, rows[i].len) != 1)) {
+            PRINT_ERR_MSG("OpenSSL failed to sign: %s", rows[i].name);
+            err = 1;
+        }
+        EVP_PKEY_CTX_free(ctx);
+        for (op = 0; op < 3; op++) {
+            ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
+            outLen = sizeof(out);
+            ERR_clear_error();
+            if (op == 0) {
+                ok = (EVP_PKEY_sign_init(ctx) == 1) &&
+                    (EVP_PKEY_sign(ctx, out, &outLen, tbs, rows[i].len) == 1);
+            }
+            else if (op == 1) {
+                ok = (EVP_PKEY_verify_init(ctx) == 1) &&
+                    (EVP_PKEY_verify(ctx, sig, sigLen, tbs, rows[i].len) == 1);
+            }
+            else {
+                ok = (EVP_PKEY_verify_recover_init(ctx) == 1) &&
+                    (EVP_PKEY_verify_recover(ctx, out, &outLen, sig,
+                        sigLen) == 1);
+            }
+            err |= test_fips_v7_use(rows[i].name, ok, rows[i].expected);
+            EVP_PKEY_CTX_free(ctx);
+        }
+    }
+
+    return err;
+}
+
 /* A decoded 3070-bit key only records 384 bytes, so its bits are counted. */
 static int test_fips_v7_rsa(void)
 {
@@ -1262,12 +1366,44 @@ static int test_fips_v7_rsa(void)
             err |= test_fips_v7_sig(wpKey, "SHA2-256", RSA_PKCS1_PADDING, NULL,
                 expected, expected);
             err |= test_fips_v7_rsa_crypt(wpKey, (int)bits[i]);
+            if (bits[i] == 2048) {
+                err |= test_fips_v7_rsa_sigs(wpKey);
+                err |= test_fips_v7_rsa_raw(wpKey);
+            }
         }
         EVP_PKEY_free(wpKey);
         EVP_PKEY_free(key);
         OPENSSL_free(der);
     }
 
+    return err;
+}
+#endif
+
+#if defined(WP_HAVE_ECDSA) && defined(WP_HAVE_EC_P256)
+static int test_fips_v7_ecdsa(void)
+{
+    EVP_PKEY* key = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "EC", "P-256");
+    int err = (key == NULL);
+
+    if (!err) {
+        err |= test_fips_v7_sig(key, "SHA2-256", 0, NULL, TEST_V7_APPROVED,
+            TEST_V7_APPROVED);
+#ifdef WP_HAVE_SHA3_256
+        err |= test_fips_v7_sig(key, "SHA3-256", 0, NULL, TEST_V7_APPROVED,
+            TEST_V7_APPROVED);
+#endif
+#ifdef WP_HAVE_SHA512_224
+        err |= test_fips_v7_sig(key, "SHA2-512/224", 0, NULL, TEST_V7_REFUSED,
+            TEST_V7_REFUSED);
+#endif
+#ifdef WP_HAVE_SHA512_256
+        err |= test_fips_v7_sig(key, "SHA2-512/256", 0, NULL, TEST_V7_REFUSED,
+            TEST_V7_REFUSED);
+#endif
+    }
+
+    EVP_PKEY_free(key);
     return err;
 }
 #endif
@@ -1283,6 +1419,9 @@ int test_fips_v7_not_approved(void* data)
 #endif
 #ifdef WP_HAVE_RSA
     err |= test_fips_v7_rsa();
+#endif
+#if defined(WP_HAVE_ECDSA) && defined(WP_HAVE_EC_P256)
+    err |= test_fips_v7_ecdsa();
 #endif
     ERR_clear_error();
 

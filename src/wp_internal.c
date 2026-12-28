@@ -643,31 +643,43 @@ enum wc_HashType wp_nid_to_wc_hash_type(int nid)
 /**
  * Check whether a FIPS build allows a digest in a signature operation.
  *
- * SHA-1 is refused for signing. FIPS v7 and later do not approve it for
- * verifying either, and the module cannot tell which hash made a digest.
+ * SHA-1 is refused for signing. FIPS v7 and later approve only the digests
+ * listed here, and the module cannot tell which hash made a digest.
  *
  * @param [in] hashType  wolfCrypt hash type of the digest.
  * @param [in] op        Signature operation being performed.
+ * @param [in] rsa       Whether it is an RSA signature. SHA-3 is refused then.
  * @return  1 when the digest is allowed.
  * @return  0 when the digest is refused.
  */
-int wp_fips_sig_md_ok(enum wc_HashType hashType, int op)
+int wp_fips_sig_md_ok(enum wc_HashType hashType, int op, int rsa)
 {
     int ok = 1;
 
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && \
     !defined(WP_ALLOW_NON_FIPS)
     (void)op;
-    if (hashType == WC_HASH_TYPE_SHA) {
-        ok = 0;
+    ok = (hashType == WC_HASH_TYPE_NONE) ||
+        (hashType == WC_HASH_TYPE_SHA224) ||
+        (hashType == WC_HASH_TYPE_SHA256) ||
+        (hashType == WC_HASH_TYPE_SHA384) ||
+        (hashType == WC_HASH_TYPE_SHA512) ||
+        ((!rsa) && ((hashType == WC_HASH_TYPE_SHA3_224) ||
+            (hashType == WC_HASH_TYPE_SHA3_256) ||
+            (hashType == WC_HASH_TYPE_SHA3_384) ||
+            (hashType == WC_HASH_TYPE_SHA3_512)));
+    if (!ok) {
+        ok = wp_fips_service_ok("A signature with this digest");
     }
 #elif defined(HAVE_FIPS)
+    (void)rsa;
     if ((hashType == WC_HASH_TYPE_SHA) && (op == EVP_PKEY_OP_SIGN)) {
         ok = 0;
     }
 #else
     (void)hashType;
     (void)op;
+    (void)rsa;
 #endif
 
     return ok;

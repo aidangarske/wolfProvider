@@ -595,6 +595,28 @@ static const unsigned char rsa_pss_key_der_2048_pkcs8_noparams[] =
 };
 
 
+/* Bytes to sign with PKCS #1.5 padding and no digest named. */
+#ifdef TEST_FIPS_V7_REFUSED
+    #define TEST_RSA_RAW_TBS_SZ (19 + 32)
+#else
+    #define TEST_RSA_RAW_TBS_SZ 20
+#endif
+
+/* FIPS v7 only takes the DigestInfo of an approved hash, here SHA-256. */
+static void test_rsa_raw_tbs(unsigned char *buf)
+{
+#ifdef TEST_FIPS_V7_REFUSED
+    static const unsigned char sha256Hdr[] = {
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+        0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
+    };
+
+    memcpy(buf, sha256Hdr, sizeof(sha256Hdr));
+#else
+    (void)buf;
+#endif
+}
+
 static int test_rsa_sign_verify_pad(int padMode, const EVP_MD *md,
     const EVP_MD *mgf1Md, int saltlen)
 {
@@ -608,7 +630,7 @@ static int test_rsa_sign_verify_pad(int padMode, const EVP_MD *md,
 #endif
     unsigned char *rsaSig = NULL;
     size_t rsaSigLen = 0;
-    size_t bufLen = 20;
+    size_t bufLen = TEST_RSA_RAW_TBS_SZ;
     unsigned char *buf = NULL;
     const unsigned char *p = rsa_key_der_2048;
     const char *md_name = NULL;
@@ -643,6 +665,9 @@ static int test_rsa_sign_verify_pad(int padMode, const EVP_MD *md,
         /* Set the MSB to 0 so there's no chance the number is too large for the
          * RSA modulus. */
         buf[0] = 0;
+    }
+    if (err == 0 && padMode == RSA_PKCS1_PADDING) {
+        test_rsa_raw_tbs(buf);
     }
 
     /* Don't run these first tests in the case of PSS, which is strictly for
@@ -747,7 +772,7 @@ static int test_rsa_sign_verify_recover(int padMode)
 #endif
     unsigned char *rsaSig = NULL;
     size_t rsaSigLen = 0;
-    size_t bufLen = 20;
+    size_t bufLen = TEST_RSA_RAW_TBS_SZ;
     unsigned char *buf = NULL;
     const unsigned char *p = rsa_key_der_2048;
 
@@ -769,6 +794,7 @@ static int test_rsa_sign_verify_recover(int padMode)
     }
     if (err == 0) {
         err = RAND_bytes(buf, (int)bufLen) == 0;
+        test_rsa_raw_tbs(buf);
     }
 
     if (err == 0) {
@@ -1180,7 +1206,8 @@ int test_rsa_sign_verify_pss(void *data)
                                       EVP_sha512(), 0) == 1;
     }
 #endif
-#if defined(WP_HAVE_SHA384) && defined(WP_HAVE_SHA512)
+#if defined(WP_HAVE_SHA384) && defined(WP_HAVE_SHA512) && \
+    !defined(TEST_FIPS_V7_REFUSED)
     if (err == 0) {
         /* Use SHA-384 for MD and SHA-512 for MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha384(),
@@ -2400,7 +2427,7 @@ int test_rsa_pkey_invalid_key_size(void *data) {
 #endif /* HAVE_FIPS || HAVE_FIPS_VERSION */
     unsigned char *rsaSig = NULL;
     size_t rsaSigLen = 0;
-    unsigned char buf[20];
+    unsigned char buf[TEST_RSA_RAW_TBS_SZ];
 
     (void)data;
     (void)rsa_key_der_256;
@@ -2419,6 +2446,7 @@ int test_rsa_pkey_invalid_key_size(void *data) {
     }
     if (err == 0) {
         err = RAND_bytes(buf, sizeof(buf)) == 0;
+        test_rsa_raw_tbs(buf);
     }
 
     if ((err == 0) && (!noKeyLimits)) {
@@ -4704,6 +4732,7 @@ static void* test_rsa_conc_worker(void *arg)
 {
     WP_CONC_ARG *a = (WP_CONC_ARG *)arg;
     unsigned char hash[32];
+    unsigned char tbs[TEST_RSA_RAW_TBS_SZ];
     unsigned char msg[32];
     unsigned char sig[WP_CONC_RSA_SZ];
 #ifndef TEST_FIPS_V7_REFUSED
@@ -4716,6 +4745,8 @@ static void* test_rsa_conc_worker(void *arg)
 
     /* Distinct data per thread so a crossed result is a mismatch. */
     memset(hash, (unsigned char)(0x5A + a->id), sizeof(hash));
+    memset(tbs, (unsigned char)(0x5A + a->id), sizeof(tbs));
+    test_rsa_raw_tbs(tbs);
     memset(msg, (unsigned char)(0xA5 - a->id), sizeof(msg));
     /* Leading zero keeps the raw value below the modulus. */
     memset(nopad, (unsigned char)(0x33 + a->id), sizeof(nopad));
@@ -4723,15 +4754,15 @@ static void* test_rsa_conc_worker(void *arg)
 
     for (i = 0; (err == 0) && (i < WP_CONC_ITERS); i++) {
         sigLen = sizeof(sig);
-        err = test_pkey_sign(a->pkey, wpLibCtx, hash, sizeof(hash), sig,
+        err = test_pkey_sign(a->pkey, wpLibCtx, tbs, sizeof(tbs), sig,
             &sigLen, RSA_PKCS1_PADDING, NULL, NULL);
         if (err == 0) {
-            err = test_pkey_verify(a->pkey, wpLibCtx, hash, sizeof(hash), sig,
+            err = test_pkey_verify(a->pkey, wpLibCtx, tbs, sizeof(tbs), sig,
                 sigLen, RSA_PKCS1_PADDING, NULL, NULL);
         }
         if (err == 0) {
-            err = test_pkey_verify_recover(a->pkey, wpLibCtx, hash,
-                sizeof(hash), sig, sigLen, RSA_PKCS1_PADDING);
+            err = test_pkey_verify_recover(a->pkey, wpLibCtx, tbs,
+                sizeof(tbs), sig, sigLen, RSA_PKCS1_PADDING);
         }
 #ifdef WP_HAVE_SHA256
         if (err == 0) {
@@ -4822,7 +4853,7 @@ int test_rsa_concurrent_ops(void *data)
     const unsigned char *p = rsa_key_der_2048;
     WP_CONC_ARG args[WP_CONC_THREADS];
     pthread_t threads[WP_CONC_THREADS];
-    unsigned char warm[32];
+    unsigned char warm[TEST_RSA_RAW_TBS_SZ];
     unsigned char warmSig[WP_CONC_RSA_SZ];
     size_t warmLen;
 
@@ -4842,6 +4873,7 @@ int test_rsa_concurrent_ops(void *data)
         /* Populate the key's provider-side export cache before threading;
          * OpenSSL's lazy legacy export is not what this test covers. */
         memset(warm, 0x11, sizeof(warm));
+        test_rsa_raw_tbs(warm);
         warmLen = sizeof(warmSig);
         err = test_pkey_sign(pkey, wpLibCtx, warm, sizeof(warm), warmSig,
             &warmLen, RSA_PKCS1_PADDING, NULL, NULL);
