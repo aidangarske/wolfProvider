@@ -1020,5 +1020,117 @@ int test_fips_v7_services(void* data)
 
     return err;
 }
+
+/* What the module or wolfProvider does with a use. */
+#define TEST_V7_REFUSED     0
+#define TEST_V7_APPROVED    1
+
+static int test_fips_v7_use(const char* name, int done, int expected)
+{
+    int reason = test_fips_v7_not_supported();
+    int err = (done != (expected == TEST_V7_APPROVED)) ||
+        ((expected == TEST_V7_REFUSED) && !reason);
+
+    if (err) {
+        PRINT_ERR_MSG("FIPS v7 policy is wrong for %s: done=%d reason=%d", name,
+            done, reason);
+    }
+
+    return err;
+}
+
+#if defined(WP_HAVE_AESGCM) || defined(WP_HAVE_AESCCM) || defined(WP_HAVE_GMAC)
+static int test_fips_v7_iv_lens(void)
+{
+    static const struct {
+        const char* name;
+        int ivLen;
+        int expected;
+    } rows[] = {
+#ifdef WP_HAVE_AESGCM
+        { "AES-256-GCM", 12, TEST_V7_APPROVED },
+        { "AES-256-GCM", 13, TEST_V7_REFUSED },
+        { "AES-256-GCM", 14, TEST_V7_REFUSED },
+        { "AES-256-GCM", 15, TEST_V7_REFUSED },
+        { "AES-256-GCM", 16, TEST_V7_APPROVED },
+#endif
+#ifdef WP_HAVE_AESCCM
+        { "AES-256-CCM", 7, TEST_V7_APPROVED },
+        { "AES-256-CCM", 12, TEST_V7_APPROVED },
+        { "AES-256-CCM", 13, TEST_V7_REFUSED },
+#endif
+#ifdef WP_HAVE_GMAC
+        { "GMAC", 12, TEST_V7_APPROVED },
+        { "GMAC", 13, TEST_V7_REFUSED },
+        { "GMAC", 14, TEST_V7_REFUSED },
+        { "GMAC", 15, TEST_V7_REFUSED },
+        { "GMAC", 16, TEST_V7_APPROVED },
+#endif
+    };
+    unsigned char key[32], iv[16], msg[16], out[16], tag[16];
+    char gcm[] = "AES-256-GCM";
+    OSSL_PARAM params[3];
+    size_t i, macLen;
+    int len, done, err = 0;
+
+    test_fips_v7_fill(key, sizeof(key));
+    test_fips_v7_fill(iv, sizeof(iv));
+    test_fips_v7_fill(msg, sizeof(msg));
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        PRINT_MSG("%s with a %d-byte IV", rows[i].name, rows[i].ivLen);
+        ERR_clear_error();
+        if (strcmp(rows[i].name, "GMAC") == 0) {
+            EVP_MAC* mac = EVP_MAC_fetch(wpLibCtx, "GMAC", NULL);
+            EVP_MAC_CTX* ctx = (mac != NULL) ? EVP_MAC_CTX_new(mac) : NULL;
+
+            params[0] = OSSL_PARAM_construct_utf8_string(
+                OSSL_MAC_PARAM_CIPHER, gcm, 0);
+            params[1] = OSSL_PARAM_construct_octet_string(OSSL_MAC_PARAM_IV,
+                iv, (size_t)rows[i].ivLen);
+            params[2] = OSSL_PARAM_construct_end();
+            done = (ctx != NULL) &&
+                (EVP_MAC_init(ctx, key, sizeof(key), params) == 1) &&
+                (EVP_MAC_update(ctx, msg, sizeof(msg)) == 1) &&
+                (EVP_MAC_final(ctx, out, &macLen, sizeof(out)) == 1);
+            EVP_MAC_CTX_free(ctx);
+            EVP_MAC_free(mac);
+        }
+        else {
+            EVP_CIPHER* cipher = EVP_CIPHER_fetch(wpLibCtx, rows[i].name,
+                NULL);
+            EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+
+            done = (cipher != NULL) && (ctx != NULL) &&
+                (EVP_EncryptInit_ex2(ctx, cipher, NULL, NULL, NULL) == 1) &&
+                (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN,
+                    rows[i].ivLen, NULL) == 1) &&
+                (EVP_EncryptInit_ex2(ctx, NULL, key, iv, NULL) == 1) &&
+                (EVP_EncryptUpdate(ctx, out, &len, msg, sizeof(msg)) == 1) &&
+                (EVP_EncryptFinal_ex(ctx, out + len, &len) == 1) &&
+                (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16,
+                    tag) == 1);
+            EVP_CIPHER_CTX_free(ctx);
+            EVP_CIPHER_free(cipher);
+        }
+        err |= test_fips_v7_use(rows[i].name, done, rows[i].expected);
+    }
+
+    return err;
+}
+#endif
+
+/* The module completes these uses, but does not approve them. */
+int test_fips_v7_not_approved(void* data)
+{
+    int err = 0;
+
+    (void)data;
+#if defined(WP_HAVE_AESGCM) || defined(WP_HAVE_AESCCM) || defined(WP_HAVE_GMAC)
+    err |= test_fips_v7_iv_lens();
+#endif
+    ERR_clear_error();
+
+    return err;
+}
 #endif /* HAVE_FIPS >= 7.0 */
 #endif /* WP_FIPS_DENY_LEGACY */

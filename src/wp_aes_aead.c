@@ -718,6 +718,13 @@ static int wp_aead_set_param_iv_len(wp_AeadCtx* ctx,
     if (ok && ((sz == 0) || (sz > sizeof(ctx->aes.reg)))) {
         ok = 0;
     }
+    /* The FIPS v7 module takes these lengths but does not approve them. */
+    if (ok && (((ctx->mode == EVP_CIPH_GCM_MODE) && (sz > GCM_NONCE_MID_SZ) &&
+            (sz < AES_BLOCK_SIZE)) ||
+            ((ctx->mode == EVP_CIPH_CCM_MODE) && (sz == CCM_NONCE_MAX_SZ))) &&
+            (!wp_fips_service_ok("An AEAD cipher with this IV length"))) {
+        ok = 0;
+    }
     if (ok) {
         ctx->ivLen = sz;
     }

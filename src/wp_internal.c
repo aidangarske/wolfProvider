@@ -952,13 +952,14 @@ static const wp_cipher wp_cipher_names[] = {
 #endif
 
 /**
- * Check whether a service that the FIPS v7 module does not have may be used.
+ * Check whether a use that FIPS v7 does not approve may go ahead.
  *
- * wolfCrypt cannot refuse these: they are built from approved primitives.
+ * wolfCrypt cannot refuse these: they are built from approved primitives, or
+ * the module completes them and leaves the check to its caller.
  *
  * @param [in] name  Name of the service for the error message.
- * @return  1 when the service may be used.
- * @return  0 when the service is refused.
+ * @return  1 when the use may go ahead.
+ * @return  0 when the use is refused.
  */
 int wp_fips_service_ok(const char* name)
 {
@@ -967,7 +968,7 @@ int wp_fips_service_ok(const char* name)
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && \
     !defined(WP_ALLOW_NON_FIPS)
     ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_SUPPORTED,
-        "%s is not a FIPS v7 module service", name);
+        "%s is not allowed with FIPS v7", name);
     ok = 0;
 #else
     (void)name;
