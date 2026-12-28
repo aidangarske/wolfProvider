@@ -94,6 +94,10 @@ jobs:
         pqc: [ false ]
         # force_fail collapsed into sequential runs in the test step
         include:
+          # More algorithms that v7 does not approve
+          - wolfssl_bundle_ref: ${{ needs.discover_versions.outputs.fips_ready_latest }}
+            openssl_ref: ${{ needs.discover_versions.outputs.openssl_latest_ref }}
+            wolfssl_extra_opts: '--enable-x963kdf --enable-curve25519 --enable-curve448'
           # DES3 also enables MD5, so non-FIPS algorithms are in the build
           - wolfssl_bundle_ref: ${{ needs.discover_versions.outputs.fips_ready_latest }}
             openssl_ref: ${{ needs.discover_versions.outputs.openssl_latest_ref }}

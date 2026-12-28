@@ -54,8 +54,10 @@ for arg in "$@"; do
 done
 
 if [ ${#BUILD_ARGS[@]} -gt 0 ]; then
-    # 3DES also enables MD5, so the flag has both to turn back on.
-    WOLFSSL_EXTRA_CONFIG_OPTS="${WOLFSSL_EXTRA_CONFIG_OPTS:---enable-des3}" \
+    # Build in what v7 does not approve, so the flag has it to turn back on.
+    : "${WOLFSSL_EXTRA_CONFIG_OPTS:=--enable-des3 --enable-md5 --enable-dh \
+--enable-x963kdf --enable-curve25519 --enable-curve448}"
+    WOLFSSL_EXTRA_CONFIG_OPTS="$WOLFSSL_EXTRA_CONFIG_OPTS" \
         "${SRC_DIR}/scripts/build-wolfprovider.sh" "${BUILD_ARGS[@]}" || exit 1
 fi
 
@@ -71,7 +73,7 @@ done
 fips_major=$(printf '%s\n' '#include <wolfssl/options.h>' \
     '#include <wolfssl/wolfcrypt/settings.h>' \
     'fips_major HAVE_FIPS_VERSION' |
-    ${CC:-cc} -I"${WOLFSSL_DIR}/include" -E -P - 2>/dev/null |
+    ${CC:-cc} $CPPFLAGS $CFLAGS -I"${WOLFSSL_DIR}/include" -E -P - 2>/dev/null |
     awk '$1 == "fips_major" { print $2 }')
 if ! [ "$fips_major" -ge 7 ] 2>/dev/null; then
     echo "ERROR: ${WOLFSSL_DIR} is not a wolfSSL FIPS v7 or FIPS Ready install"
@@ -87,6 +89,12 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+
+case "$(cd "$WORK_DIR" && pwd -P)/" in
+    "$(cd "$SRC_DIR" && pwd -P)"/*)
+        echo "ERROR: set TMPDIR to a directory outside the source tree"
+        exit 1 ;;
+esac
 
 # Each build gets its own copy of the source, so both can run at once.
 build_and_test() {
@@ -104,14 +112,14 @@ build_and_test() {
     export DYLD_LIBRARY_PATH="$lib_path"
     { ./autogen.sh &&
       ./configure --with-openssl="$OPENSSL_DIR" --with-wolfssl="$WOLFSSL_DIR" \
-          CFLAGS="-g -O2 $2" &&
+          CFLAGS="${CFLAGS:--g -O2} $2" &&
       make -j"$JOBS"; } > build.log 2>&1 || return 2
     make check > check.log 2>&1 || return 3
 }
 
 echo "wolfSSL: ${WOLFSSL_DIR} (FIPS v${fips_major})"
 echo "Building and testing with WP_ALLOW_NON_FIPS off and on"
-(build_and_test off "") &
+(build_and_test off "-UWP_ALLOW_NON_FIPS") &
 off_pid=$!
 (build_and_test on "-DWP_ALLOW_NON_FIPS") &
 on_pid=$!
@@ -141,12 +149,14 @@ done
 # are refused with the flag off, and wolfCrypt decides with it on.
 awk -F': ' '
     !/^FIPS policy: / { next }
-    { row = $2 ": " $3 }
+    { row = $3 }
+    $2 == "approved" { approved[row] = 1 }
     FNR == NR {
         if (!(row in off)) { off[row] = $4 }
         else if (off[row] != $4) { off[row] = "mixed" }
         next
     }
+    $2 == "module" { module[row] = 1 }
     !(row in on) { rows[++n] = row; on[row] = $4 }
     on[row] != $4 { on[row] = "mixed" }
     END {
@@ -156,26 +166,24 @@ awk -F': ' '
         printf "\n%-52s %-9s %-9s %s\n", "Use", "Flag off", "Flag on", "Result"
         for (i = 1; i <= n; i++) {
             row = rows[i]
-            split(row, part, ": ")
             a = (row in off) ? off[row] : "missing"
             b = (row in on) ? on[row] : "missing"
-            if (part[1] == "approved") {
+            if (row in approved) {
                 good = (a == "works") && (b == "works")
             }
             else {
                 good = (a == "refused") && ((b == "works") ||
                     (b == "absent") ||
-                    ((part[1] == "module") && (b == "refused")))
+                    ((row in module) && (b == "refused")))
             }
             note = good ? "pass" : "FAIL"
-            if (good && (part[1] == "module") && (b == "refused")) {
+            if (good && (b == "refused")) {
                 note = "pass (wolfCrypt refuses it)"
             }
             if (good && (b == "absent")) {
                 note = "pass (not in this wolfSSL build)"
             }
-            printf "%-52s %-9s %-9s %s\n", substr(row, length(part[1]) + 3), \
-                a, b, note
+            printf "%-52s %-9s %-9s %s\n", row, a, b, note
             bad += !good
         }
         printf "\n%d uses compared, %d wrong\n", n, bad

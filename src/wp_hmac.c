@@ -268,6 +268,7 @@ static int wp_hmac_set_key(wp_HmacCtx* macCtx, const unsigned char* key,
             int rc;
 
         #ifdef WP_HMAC_MD5
+            OPENSSL_cleanse(macCtx->md5Key, sizeof(macCtx->md5Key));
             if (macCtx->type == WC_HASH_TYPE_MD5) {
                 rc = wp_hmac_md5_set_key(macCtx);
             }
@@ -365,6 +366,17 @@ static int wp_hmac_init(wp_HmacCtx* macCtx, const unsigned char* key,
         ok = 0;
     }
     if (ok) {
+    #ifdef WP_HMAC_MD5
+        /* Some modules do not give a size for HMAC-MD5. */
+        if (macCtx->type == WC_HASH_TYPE_MD5) {
+            macCtx->size = WC_MD5_DIGEST_SIZE;
+            if ((key == NULL) && (macCtx->key != NULL) &&
+                    (wp_hmac_md5_set_key(macCtx) != 0)) {
+                ok = 0;
+            }
+        }
+        else
+    #endif
         macCtx->size = wc_HmacSizeByType(macCtx->type);
         macCtx->tlsHashedLen = 0;
         if ((key != NULL) && (!wp_hmac_set_key(macCtx, key, keyLen, 1))) {
