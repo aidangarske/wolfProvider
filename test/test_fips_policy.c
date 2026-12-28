@@ -1689,6 +1689,49 @@ static int test_fips_v7_kdf_digests(void)
 }
 #endif
 
+#ifdef WP_HAVE_CMAC
+static int test_fips_v7_cmac_lens(void)
+{
+    unsigned char key[16], out[16];
+    char cipher[] = "AES-128-CBC";
+    OSSL_PARAM params[3];
+    EVP_MAC* mac = EVP_MAC_fetch(wpLibCtx, "CMAC", NULL);
+    EVP_MAC_CTX* ctx;
+    size_t size, outLen;
+    int done, err = 0;
+
+    if (mac == NULL) {
+        PRINT_ERR_MSG("Failed to fetch CMAC");
+        return 1;
+    }
+    test_fips_v7_fill(key, sizeof(key));
+    for (size = 1; size <= sizeof(out) + 1; size++) {
+        ctx = EVP_MAC_CTX_new(mac);
+        outLen = 0;
+        params[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_CIPHER,
+            cipher, 0);
+        params[1] = OSSL_PARAM_construct_size_t(OSSL_MAC_PARAM_SIZE, &size);
+        params[2] = OSSL_PARAM_construct_end();
+        PRINT_MSG("CMAC with a %zu-byte MAC length", size);
+        ERR_clear_error();
+        done = (ctx != NULL) &&
+            (EVP_MAC_init(ctx, key, sizeof(key), params) == 1) &&
+            (EVP_MAC_update(ctx, key, sizeof(key)) == 1) &&
+            (EVP_MAC_final(ctx, out, &outLen, sizeof(out)) == 1);
+        err |= test_fips_v7_use("CMAC MAC length", done, ((size == 8) ||
+            (size == 12) || (size == 16)) ? TEST_V7_APPROVED : TEST_V7_REFUSED);
+        if (done && (outLen != sizeof(out))) {
+            PRINT_ERR_MSG("CMAC returned %zu bytes", outLen);
+            err = 1;
+        }
+        EVP_MAC_CTX_free(ctx);
+    }
+
+    EVP_MAC_free(mac);
+    return err;
+}
+#endif
+
 /* The module completes these uses, but does not approve them. */
 int test_fips_v7_not_approved(void* data)
 {
@@ -1713,6 +1756,9 @@ int test_fips_v7_not_approved(void* data)
 #endif
 #if defined(WP_HAVE_HKDF) || defined(WP_HAVE_PBE)
     err |= test_fips_v7_kdf_digests();
+#endif
+#ifdef WP_HAVE_CMAC
+    err |= test_fips_v7_cmac_lens();
 #endif
     ERR_clear_error();
 
