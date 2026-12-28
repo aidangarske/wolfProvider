@@ -602,6 +602,13 @@ static const unsigned char rsa_pss_key_der_2048_pkcs8_noparams[] =
     #define TEST_RSA_RAW_TBS_SZ 20
 #endif
 
+/* FIPS v7 only signs with a PSS salt as long as the digest. */
+#ifdef TEST_FIPS_V7_REFUSED
+    #define TEST_RSA_PSS_SALT RSA_PSS_SALTLEN_DIGEST
+#else
+    #define TEST_RSA_PSS_SALT 0
+#endif
+
 /* FIPS v7 only takes the DigestInfo of an approved hash, here SHA-256. */
 static void test_rsa_raw_tbs(unsigned char *buf)
 {
@@ -1189,21 +1196,21 @@ int test_rsa_sign_verify_pss(void *data)
     if (err == 0) {
         /* Use SHA-256 for MD and MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha256(),
-                                      EVP_sha256(), 0) == 1;
+                                      EVP_sha256(), TEST_RSA_PSS_SALT) == 1;
     }
 #endif
 #ifdef WP_HAVE_SHA384
     if (err == 0) {
         /* Use SHA-384 for MD and MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha384(),
-                                      EVP_sha384(), 0) == 1;
+                                      EVP_sha384(), TEST_RSA_PSS_SALT) == 1;
     }
 #endif
 #ifdef WP_HAVE_SHA512
     if (err == 0) {
         /* Use SHA-512 for MD and MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha512(),
-                                      EVP_sha512(), 0) == 1;
+                                      EVP_sha512(), TEST_RSA_PSS_SALT) == 1;
     }
 #endif
 #if defined(WP_HAVE_SHA384) && defined(WP_HAVE_SHA512) && \
@@ -1305,11 +1312,13 @@ int test_rsa_pss_salt(void *data)
 
     (void)data;
 
+#ifndef TEST_FIPS_V7_REFUSED
     if (err == 0) {
         PRINT_MSG("Salt length = 0 (no salt)");
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha256(),
                 EVP_sha256(), 0) == 1;
     }
+#endif
     if (err == 0) {
         PRINT_MSG("Salt length = maximum");
 #ifdef WP_TEST_PSS_SALT_MAY_CAP
@@ -4774,11 +4783,13 @@ static void* test_rsa_conc_worker(void *arg)
         if (err == 0) {
             sigLen = sizeof(sig);
             err = test_digest_sign(a->pkey, wpLibCtx, msg, sizeof(msg),
-                "SHA256", EVP_sha256(), sig, &sigLen, RSA_PKCS1_PSS_PADDING, 0);
+                "SHA256", EVP_sha256(), sig, &sigLen, RSA_PKCS1_PSS_PADDING,
+                TEST_RSA_PSS_SALT);
         }
         if (err == 0) {
             err = test_digest_verify(a->pkey, wpLibCtx, msg, sizeof(msg),
-                "SHA256", EVP_sha256(), sig, sigLen, RSA_PKCS1_PSS_PADDING, 0);
+                "SHA256", EVP_sha256(), sig, sigLen, RSA_PKCS1_PSS_PADDING,
+                TEST_RSA_PSS_SALT);
         }
 #endif /* WP_HAVE_SHA256 */
 #ifndef TEST_FIPS_V7_REFUSED

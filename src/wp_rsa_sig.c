@@ -535,6 +535,9 @@ static int wp_rsa_signverify_init(wp_RsaSigCtx* ctx, wp_Rsa* rsa,
     }
     if (ok) {
         ctx->op = op;
+    #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+        ctx->saltLen = wp_rsa_pss_default_salt_len(op);
+    #endif
 
         if (!wp_rsa_set_ctx_params(ctx, params)) {
             ok = 0;
@@ -831,6 +834,12 @@ static int wp_rsa_sign_pss(wp_RsaSigCtx* ctx, unsigned char* sig,
         }
     #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
         if (ok && (!wp_rsa_pss_params_ok(ctx))) {
+            ok = 0;
+        }
+        /* FIPS v7 only approves signing with a salt as long as the digest. */
+        if (ok && (saltLen != RSA_PSS_SALT_LEN_DEFAULT) &&
+                (saltLen != wc_HashGetDigestSize(ctx->hash.type)) &&
+                (!wp_fips_service_ok("RSA-PSS signing with this salt"))) {
             ok = 0;
         }
     #endif

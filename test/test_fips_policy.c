@@ -1164,7 +1164,8 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
             ok = EVP_PKEY_CTX_set_rsa_padding(pctx, pad) == 1;
         }
         if (ok && (pad == RSA_PKCS1_PSS_PADDING)) {
-            ok = EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, 20) == 1;
+            ok = EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx,
+                (op == WP_SIGN) ? RSA_PSS_SALTLEN_DIGEST : 20) == 1;
         }
         if (ok && (mgf1 != NULL)) {
             ok = EVP_PKEY_CTX_set_rsa_mgf1_md_name(pctx, mgf1, NULL) == 1;
@@ -1325,6 +1326,82 @@ static int test_fips_v7_rsa_sigs(EVP_PKEY* key)
     return err;
 }
 
+/* Leave the salt length to the provider. */
+#define TEST_PSS_SALTLEN_UNSET  -100
+
+static int test_fips_v7_pss_salt(EVP_PKEY* key, OSSL_LIB_CTX* libCtx,
+    int saltLen, unsigned char* sig, size_t* sigLen, int verify)
+{
+    unsigned char digest[32];
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(libCtx, key, NULL);
+    int done;
+
+    test_fips_v7_fill(digest, sizeof(digest));
+    ERR_clear_error();
+    done = ((verify ? EVP_PKEY_verify_init(ctx) :
+            EVP_PKEY_sign_init(ctx)) == 1) &&
+        (EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_PSS_PADDING) == 1) &&
+        (EVP_PKEY_CTX_set_signature_md(ctx, EVP_sha256()) == 1) &&
+        ((saltLen == TEST_PSS_SALTLEN_UNSET) ||
+         (EVP_PKEY_CTX_set_rsa_pss_saltlen(ctx, saltLen) == 1)) &&
+        ((verify ? EVP_PKEY_verify(ctx, sig, *sigLen, digest, sizeof(digest)) :
+            EVP_PKEY_sign(ctx, sig, sigLen, digest, sizeof(digest))) == 1);
+    EVP_PKEY_CTX_free(ctx);
+
+    return done;
+}
+
+static int test_fips_v7_pss_salts(EVP_PKEY* key)
+{
+    static const struct {
+        int saltLen;
+        int sign;
+        int verify;
+    } rows[] = {
+        { 0, TEST_V7_REFUSED, 1 },
+        { 8, TEST_V7_REFUSED, 1 },
+        { 31, TEST_V7_REFUSED, 1 },
+        { 32, TEST_V7_APPROVED, 1 },
+        { 33, TEST_V7_REFUSED, 0 },
+        { RSA_PSS_SALTLEN_DIGEST, TEST_V7_APPROVED, 1 },
+        { TEST_PSS_SALTLEN_UNSET, TEST_V7_APPROVED, 1 },
+        { RSA_PSS_SALTLEN_MAX, TEST_V7_REFUSED, 0 }
+    };
+    unsigned char sig[512];
+    size_t i, sigLen;
+    int done, refLen, err = 0;
+
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        PRINT_MSG("RSA-PSS signature with salt length %d", rows[i].saltLen);
+        sigLen = sizeof(sig);
+        done = test_fips_v7_pss_salt(key, wpLibCtx, rows[i].saltLen, sig,
+            &sigLen, 0);
+        err |= test_fips_v7_use("RSA-PSS salt length", done, rows[i].sign);
+        if (done && !test_fips_v7_pss_salt(key, osslLibCtx,
+                RSA_PSS_SALTLEN_DIGEST, sig, &sigLen, 1)) {
+            PRINT_ERR_MSG("The salt is not as long as the digest");
+            err = 1;
+        }
+
+        refLen = (rows[i].saltLen == TEST_PSS_SALTLEN_UNSET) ?
+            RSA_PSS_SALTLEN_DIGEST : rows[i].saltLen;
+        sigLen = sizeof(sig);
+        if (!test_fips_v7_pss_salt(key, osslLibCtx, refLen, sig, &sigLen, 0)) {
+            PRINT_ERR_MSG("OpenSSL failed to sign with this salt length");
+            err = 1;
+        }
+        /* The module itself refuses to verify a salt over the digest length. */
+        else if (test_fips_v7_pss_salt(key, wpLibCtx, rows[i].saltLen, sig,
+                &sigLen, 1) != rows[i].verify) {
+            PRINT_ERR_MSG("RSA-PSS verification is wrong for salt length %d",
+                rows[i].saltLen);
+            err = 1;
+        }
+    }
+
+    return err;
+}
+
 /* With no digest named, only the DigestInfo of an approved hash may be used. */
 static int test_fips_v7_rsa_raw(EVP_PKEY* key)
 {
@@ -1435,6 +1512,7 @@ static int test_fips_v7_rsa(void)
             err |= test_fips_v7_rsa_crypt(wpKey, (int)bits[i]);
             if (bits[i] == 2048) {
                 err |= test_fips_v7_rsa_sigs(wpKey);
+                err |= test_fips_v7_pss_salts(wpKey);
                 err |= test_fips_v7_rsa_raw(wpKey);
             }
         }
