@@ -2012,6 +2012,40 @@ static int test_fips_v7_hmac_md5(const unsigned char* key, size_t keyLen,
     return done;
 }
 
+#if defined(WP_ALLOW_NON_FIPS) && defined(WP_HAVE_MD5)
+/* An HMAC context must not use a key that was set for another digest. */
+static int test_fips_v7_hmac_switch(void)
+{
+    static const char* const digests[] = { "SHA256", "MD5", "SHA256", "MD5" };
+    EVP_MAC* mac = EVP_MAC_fetch(wpLibCtx, "HMAC", "provider=wolfprov");
+    EVP_MAC_CTX* ctx = EVP_MAC_CTX_new(mac);
+    OSSL_PARAM params[2];
+    unsigned char key[32];
+    size_t i;
+    int err = (ctx == NULL);
+
+    params[1] = OSSL_PARAM_construct_end();
+    for (i = 0; (err == 0) && (i < 4); i++) {
+        memset(key, (int)i + 1, sizeof(key));
+        params[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST,
+            (char*)digests[i], 0);
+        if ((i > 0) && (EVP_MAC_init(ctx, NULL, 0, params) == 1)) {
+            PRINT_ERR_MSG("HMAC-%s took the key of another digest",
+                digests[i]);
+            err = 1;
+        }
+        if (EVP_MAC_init(ctx, key, sizeof(key), params) != 1) {
+            PRINT_ERR_MSG("HMAC-%s did not take a new key", digests[i]);
+            err = 1;
+        }
+    }
+
+    EVP_MAC_CTX_free(ctx);
+    EVP_MAC_free(mac);
+    return err;
+}
+#endif
+
 /* Digest of "abc", and HMAC-MD5 test cases 1, 2 and 6 of RFC 2202. */
 static int test_fips_v7_md5(void)
 {
@@ -2054,6 +2088,9 @@ static int test_fips_v7_md5(void)
             rows[i].msg, rows[i].mac), TEST_V7_MD5,
             "HMAC-MD5 with a %zu-byte key", rows[i].keyLen);
     }
+#if defined(WP_ALLOW_NON_FIPS) && defined(WP_HAVE_MD5)
+    err |= test_fips_v7_hmac_switch();
+#endif
 
     return err;
 }
@@ -2139,7 +2176,7 @@ static int test_fips_v7_gcm_tags(void)
     EVP_CIPHER_CTX* ctx;
     char name[80];
     size_t i;
-    int len, done, encrypted, err = 0;
+    int len, fin, done, encrypted, err = 0;
 
     test_fips_v7_fill(key, sizeof(key));
     test_fips_v7_fill(iv, sizeof(iv));
@@ -2160,8 +2197,12 @@ static int test_fips_v7_gcm_tags(void)
             (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, rows[i].tagLen,
                 tag) == 1) &&
             (EVP_DecryptUpdate(ctx, out, &len, ct, sizeof(ct)) == 1) &&
-            (EVP_DecryptFinal_ex(ctx, out + len, &len) == 1) &&
-            (memcmp(out, msg, sizeof(msg)) == 0);
+            (EVP_DecryptFinal_ex(ctx, out + len, &fin) == 1);
+        if (done && ((len + fin != (int)sizeof(msg)) ||
+                (memcmp(out, msg, sizeof(msg)) != 0))) {
+            PRINT_ERR_MSG("Wrong AES-GCM plaintext");
+            err = 1;
+        }
         snprintf(name, sizeof(name), "AES-256-GCM decryption, %d-byte tag",
             rows[i].tagLen);
         err |= test_fips_v7_report(done, test_fips_v7_not_supported(),
@@ -2174,15 +2215,23 @@ static int test_fips_v7_gcm_tags(void)
 }
 #endif
 
-/* Stops at the group that arg names. */
-static int test_fips_v7_other_group(const OSSL_PARAM params[], void* arg)
+typedef struct FipsV7Group {
+    const char* name;
+    int found;
+} FipsV7Group;
+
+static int test_fips_v7_find_group(const OSSL_PARAM params[], void* arg)
 {
+    FipsV7Group* group = (FipsV7Group*)arg;
     const OSSL_PARAM* p = OSSL_PARAM_locate_const(params,
         OSSL_CAPABILITY_TLS_GROUP_NAME);
     const char* name = NULL;
 
-    return (p != NULL) && OSSL_PARAM_get_utf8_string_ptr(p, &name) &&
-        (strcmp(name, (const char*)arg) != 0);
+    if ((p == NULL) || (!OSSL_PARAM_get_utf8_string_ptr(p, &name))) {
+        return 0;
+    }
+    group->found |= (strcmp(name, group->name) == 0);
+    return 1;
 }
 
 static int test_fips_v7_tls_groups(void)
@@ -2198,15 +2247,21 @@ static int test_fips_v7_tls_groups(void)
         { "x448", TEST_V7_X448 },
         { "ffdhe2048", TEST_V7_DH }
     };
+    FipsV7Group group;
     char name[80];
     size_t i;
     int err = 0;
 
     for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        group.name = rows[i].group;
+        group.found = 0;
+        if (OSSL_PROVIDER_get_capabilities(wpProv, "TLS-GROUP",
+                test_fips_v7_find_group, &group) != 1) {
+            PRINT_ERR_MSG("Cannot list the TLS groups");
+            err = 1;
+        }
         snprintf(name, sizeof(name), "TLS group %s", rows[i].group);
-        err |= test_fips_v7_report(OSSL_PROVIDER_get_capabilities(wpProv,
-            "TLS-GROUP", test_fips_v7_other_group, (void*)rows[i].group) != 1,
-            0, rows[i].expected, name);
+        err |= test_fips_v7_report(group.found, 0, rows[i].expected, name);
     }
 
     return err;
@@ -2258,7 +2313,10 @@ static int test_fips_v7_key_types(void)
         peer = test_fips_v7_keygen(osslLibCtx, rows[i].type, rows[i].group);
         if ((key == NULL) || (peer == NULL)) {
             PRINT_ERR_MSG("OpenSSL made no %s key", rows[i].name);
+            EVP_PKEY_free(peer);
+            EVP_PKEY_free(key);
             err = 1;
+            continue;
         }
         ERR_clear_error();
         made = test_fips_v7_keygen(wpLibCtx, rows[i].type, rows[i].group);
@@ -2270,12 +2328,22 @@ static int test_fips_v7_key_types(void)
                 name);
         }
 
-        wpKey = rows[i].import ? test_fips_v7_import(key) : made;
+        if (rows[i].import) {
+            wpKey = test_fips_v7_import(key);
+            reason = test_fips_v7_not_supported();
+        }
+        else {
+            wpKey = made;
+        }
         outLen = sizeof(out);
         checkLen = sizeof(check);
-        ERR_clear_error();
-        done = test_fips_v7_derive(wpLibCtx, wpKey, peer, out, &outLen);
-        reason = test_fips_v7_not_supported();
+        done = 0;
+        /* The first refusal gives the reason. */
+        if (wpKey != NULL) {
+            ERR_clear_error();
+            done = test_fips_v7_derive(wpLibCtx, wpKey, peer, out, &outLen);
+            reason = test_fips_v7_not_supported();
+        }
         if (done && ((!test_fips_v7_derive(osslLibCtx, peer, wpKey, check,
                 &checkLen)) || (outLen != checkLen) ||
                 (memcmp(out, check, outLen) != 0))) {
@@ -2303,17 +2371,18 @@ static int test_fips_v7_tls_prf(void)
         const char* name;
         const char* digest;
         const char* label;
+        size_t seedLen;
         int expected;
     } rows[] = {
-        { "TLS 1.2 key expansion", "SHA2-256", "key expansion",
+        { "TLS 1.2 key expansion", "SHA2-256", "key expansion", 64,
           TEST_V7_APPROVED },
         { "TLS 1.2 extended master secret", "SHA2-256",
-          "extended master secret", TEST_V7_APPROVED },
+          "extended master secret", 32, TEST_V7_APPROVED },
 #ifdef WC_HAVE_FIPS_INDICATOR
         { "TLS 1.2 master secret, not extended", "SHA2-256", "master secret",
-          TEST_V7_MODULE },
+          64, TEST_V7_MODULE },
 #endif
-        { "TLS 1.0 key expansion", "MD5-SHA1", "key expansion",
+        { "TLS 1.0 key expansion", "MD5-SHA1", "key expansion", 64,
           TEST_V7_MODULE }
     };
     unsigned char secret[48], seed[96], out[48];
@@ -2333,7 +2402,7 @@ static int test_fips_v7_tls_prf(void)
         params[1] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SECRET,
             secret, sizeof(secret));
         params[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SEED,
-            seed, len + 64);
+            seed, len + rows[i].seedLen);
         params[3] = OSSL_PARAM_construct_end();
         ERR_clear_error();
         ctx = EVP_KDF_CTX_new(kdf);

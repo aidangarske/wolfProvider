@@ -70,6 +70,8 @@ typedef struct wp_HmacCtx {
     wc_Md5 md5;
     /** HMAC-MD5 key, hashed when longer than a block and zero padded. */
     unsigned char md5Key[WC_MD5_BLOCK_SIZE];
+    /** Digest type that the key was set for. */
+    enum wc_HashType keyType;
 #endif
 } wp_HmacCtx;
 
@@ -284,6 +286,7 @@ static int wp_hmac_set_key(wp_HmacCtx* macCtx, const unsigned char* key,
 
         #ifdef WP_HMAC_MD5
             OPENSSL_cleanse(macCtx->md5Key, sizeof(macCtx->md5Key));
+            macCtx->keyType = macCtx->type;
             if (macCtx->type == WC_HASH_TYPE_MD5) {
                 rc = wp_hmac_md5_set_key(macCtx);
             }
@@ -333,6 +336,7 @@ static wp_HmacCtx* wp_hmac_dup(wp_HmacCtx* src)
         XMEMCPY(&dst->hmac, &src->hmac, sizeof(Hmac));
 #ifdef WP_HMAC_MD5
         XMEMCPY(dst->md5Key, src->md5Key, sizeof(dst->md5Key));
+        dst->keyType = src->keyType;
         if ((src->type == WC_HASH_TYPE_MD5) &&
                 (wc_Md5Copy(&src->md5, &dst->md5) != 0)) {
             ok = 0;
@@ -378,10 +382,15 @@ static int wp_hmac_init(wp_HmacCtx* macCtx, const unsigned char* key,
     }
     if (ok) {
     #ifdef WP_HMAC_MD5
+        /* A new digest needs the key again. */
+        if ((key == NULL) && (macCtx->key != NULL) &&
+                (macCtx->keyType != macCtx->type)) {
+            ok = 0;
+        }
         /* Some modules do not give a size for HMAC-MD5. */
         if (macCtx->type == WC_HASH_TYPE_MD5) {
             macCtx->size = WC_MD5_DIGEST_SIZE;
-            if ((key == NULL) && (macCtx->key != NULL) &&
+            if (ok && (key == NULL) && (macCtx->key != NULL) &&
                     (wp_hmac_md5_set_key(macCtx) != 0)) {
                 ok = 0;
             }
@@ -575,7 +584,10 @@ static int wp_hmac_final(wp_HmacCtx* macCtx, unsigned char* out, size_t* outl,
 
     if (ok) {
     #ifdef WP_HMAC_MD5
-        if (macCtx->type == WC_HASH_TYPE_MD5) {
+        if (macCtx->keyType != macCtx->type) {
+            rc = BAD_FUNC_ARG;
+        }
+        else if (macCtx->type == WC_HASH_TYPE_MD5) {
             rc = wp_hmac_md5_final(macCtx, out);
         }
         else

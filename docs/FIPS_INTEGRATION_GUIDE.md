@@ -339,8 +339,9 @@ With wolfCrypt FIPS v7, these fail with an error:
 
 Any other operation that is outside the FIPS module boundary, or that wolfCrypt
 does not accept, is not available either. Building with `WP_ALLOW_NON_FIPS` turns
-off wolfProvider's checks, but not wolfCrypt's. For questions about approved
-services, contact [wolfSSL support](mailto:support@wolfssl.com).
+off wolfProvider's checks, but not wolfCrypt's. HMAC-MD5 then runs outside the
+FIPS module. For questions about approved services, contact
+[wolfSSL support](mailto:support@wolfssl.com).
 
 `scripts/test-non-fips-flag.sh` builds wolfProvider with and without
 `WP_ALLOW_NON_FIPS`, runs the tests on both builds and lists what each one
