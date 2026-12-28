@@ -342,6 +342,11 @@ does not accept, is not available either. Building with `WP_ALLOW_NON_FIPS` turn
 off wolfProvider's checks, but not wolfCrypt's. For questions about approved
 services, contact [wolfSSL support](mailto:support@wolfssl.com).
 
+`scripts/test-non-fips-flag.sh` builds wolfProvider with and without
+`WP_ALLOW_NON_FIPS`, runs the tests on both builds and lists what each one
+allows. It uses the OpenSSL and wolfSSL that `build-wolfprovider.sh` installed,
+or the ones given with `--openssl=DIR` and `--wolfssl=DIR`.
+
 ---
 
 ## Troubleshooting
