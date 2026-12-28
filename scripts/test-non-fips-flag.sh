@@ -21,6 +21,8 @@
 # Build wolfProvider with WP_ALLOW_NON_FIPS off and on, test both builds and
 # compare what each one allows.
 
+set -o pipefail
+
 SRC_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." &> /dev/null && pwd )"
 OPENSSL_DIR=${OPENSSL_INSTALL_DIR:-"${SRC_DIR}/openssl-install"}
 WOLFSSL_DIR=${WOLFSSL_INSTALL_DIR:-"${SRC_DIR}/wolfssl-install"}
@@ -56,6 +58,15 @@ if [ ${#BUILD_ARGS[@]} -gt 0 ]; then
     WOLFSSL_EXTRA_CONFIG_OPTS="${WOLFSSL_EXTRA_CONFIG_OPTS:---enable-des3}" \
         "${SRC_DIR}/scripts/build-wolfprovider.sh" "${BUILD_ARGS[@]}" || exit 1
 fi
+
+# The builds run in other directories.
+for var in OPENSSL_DIR WOLFSSL_DIR; do
+    dir=$(cd "${!var}" 2>/dev/null && pwd) || {
+        echo "ERROR: ${!var} is not a directory"
+        exit 1
+    }
+    printf -v "$var" '%s' "$dir"
+done
 
 fips_major=$(printf '%s\n' '#include <wolfssl/options.h>' \
     '#include <wolfssl/wolfcrypt/settings.h>' \
@@ -125,17 +136,22 @@ for flag in off on; do
     fi
 done
 
-# "flag" rows are refused with the flag off and work with it on. "approved"
-# rows always work. "module" rows are refused with the flag off, and wolfCrypt
-# decides with it on.
+# "flag" rows are refused with the flag off and work with it on, unless wolfSSL
+# was built without the algorithm. "approved" rows always work. "module" rows
+# are refused with the flag off, and wolfCrypt decides with it on.
 awk -F': ' '
     !/^FIPS policy: / { next }
     { row = $2 ": " $3 }
-    FNR == NR { off[row] = $4; next }
-    { on[row] = $4; if (!(row in seen)) { seen[row] = 1; rows[++n] = row } }
+    FNR == NR {
+        if (!(row in off)) { off[row] = $4 }
+        else if (off[row] != $4) { off[row] = "mixed" }
+        next
+    }
+    !(row in on) { rows[++n] = row; on[row] = $4 }
+    on[row] != $4 { on[row] = "mixed" }
     END {
         for (row in off) {
-            if (!(row in seen)) { rows[++n] = row }
+            if (!(row in on)) { rows[++n] = row }
         }
         printf "\n%-52s %-9s %-9s %s\n", "Use", "Flag off", "Flag on", "Result"
         for (i = 1; i <= n; i++) {
@@ -146,20 +162,16 @@ awk -F': ' '
             if (part[1] == "approved") {
                 good = (a == "works") && (b == "works")
             }
-            else if (part[1] == "flag") {
-                good = (a != "works") && (b != "refused")
-            }
             else {
-                good = (a == "refused")
+                good = (a == "refused") && ((b == "works") ||
+                    (b == "absent") ||
+                    ((part[1] == "module") && (b == "refused")))
             }
             note = good ? "pass" : "FAIL"
             if (good && (part[1] == "module") && (b == "refused")) {
                 note = "pass (wolfCrypt refuses it)"
             }
-            if (good && (a == "missing")) {
-                note = "pass (tested with the flag on only)"
-            }
-            if (good && (b == "missing")) {
+            if (good && (b == "absent")) {
                 note = "pass (not in this wolfSSL build)"
             }
             printf "%-52s %-9s %-9s %s\n", substr(row, length(part[1]) + 3), \

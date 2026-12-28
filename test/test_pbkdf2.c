@@ -164,7 +164,8 @@ static int pbkdf2_derive(OSSL_LIB_CTX* libCtx, uint64_t iter,
     const unsigned char* salt, size_t saltLen, int setPkcs5, int pkcs5,
     unsigned char* out, size_t outLen, int* deriveRet)
 {
-    static unsigned char pass[] = "password";
+    /* FIPS v5 needs a password of at least 14 bytes. */
+    static unsigned char pass[] = "wolfProvider password";
     char digest[] = "SHA256";
     OSSL_PARAM params[6];
     OSSL_PARAM* p = params;
