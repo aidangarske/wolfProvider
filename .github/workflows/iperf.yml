@@ -96,6 +96,25 @@ jobs:
           ref: ${{ matrix.iperf_ref }}
           path: iperf
 
+      - name: Checkout OSP
+        uses: actions/checkout@v4
+        with:
+          repository: wolfssl/osp
+          path: osp
+          fetch-depth: 1
+
+      - name: Apply OSP iperf patch
+        run: |
+          RC=0
+          PATCH=$($GITHUB_WORKSPACE/scripts/resolve-osp-patch.sh $GITHUB_WORKSPACE/osp iperf ${{ matrix.iperf_ref }} ${{ matrix.wolfssl_ref }} ${{ matrix.fips_ref == 'FIPS' && '--fips' || '' }}) || RC=$?
+          if [ $RC -eq 0 ]; then
+            cd iperf && patch -p1 < "$PATCH"
+          elif [ $RC -eq 1 ]; then
+            echo "no OSP iperf patch for ${{ matrix.iperf_ref }}, skipping"
+          else
+            exit $RC
+          fi
+
       - name: Build iperf
         working-directory: iperf
         run: |
@@ -137,30 +156,60 @@ jobs:
           export IPERF3_PASSWORD=rossi
           export KEY_DIR=$GITHUB_WORKSPACE/test-keys
 
-          # Launch the iperf server in the background for one test
-          $IPERF3_EXECUTABLE -s -1 \
-            --rsa-private-key-path $KEY_DIR/rsa_private_unprotected.pem \
-            --authorized-users-path $KEY_DIR/credentials.csv \
-            > iperf-server.log 2>&1 &
-          SERVER_PID=$!
+          run_iperf() {
+            # Launch the iperf server in the background for one test
+            $IPERF3_EXECUTABLE -s -1 -B 127.0.0.1 $1 > iperf-server.log 2>&1 &
+            SERVER_PID=$!
 
-          # Wait for port 5201 (0x1451) to be in LISTEN state (0A)
-          for i in $(seq 1 50); do
-            if grep -qs ':1451 [0-9A-F]*:0000 0A' /proc/net/tcp /proc/net/tcp6; then
-              break
+            # Wait for port 5201 (0x1451) to be in LISTEN state (0A)
+            for i in $(seq 1 50); do
+              if grep -qs ':1451 [0-9A-F]*:0000 0A' /proc/net/tcp /proc/net/tcp6; then
+                break
+              fi
+              sleep 0.1
+            done
+
+            # Run the client
+            $IPERF3_EXECUTABLE -c 127.0.0.1 -i $IPERF3_TEST_INTERVAL -t $IPERF3_TEST_DURATION \
+              $2 2>&1 | tee $IPERF3_TEST_LOG
+            TEST_RESULT=${PIPESTATUS[0]}
+
+            kill $SERVER_PID 2>/dev/null || true
+            wait $SERVER_PID || true
+            echo "--- iperf server output ---"
+            cat iperf-server.log
+          }
+
+          # The login needs RSA encryption, which FIPS v7 does not approve
+          OPTIONS=$(dpkg-deb --fsys-tarfile \
+              $WOLFSSL_PACKAGES_PATH/libwolfssl-dev_*.deb | \
+            tar -xO ./usr/include/wolfssl/options.h)
+          FIPS_MAJOR=$(echo "$OPTIONS" | \
+            sed -n 's/^#define HAVE_FIPS_VERSION_MAJOR //p')
+          if [ -z "$OPTIONS" ] || { [ -z "$FIPS_MAJOR" ] && \
+              echo "$OPTIONS" | grep -q '^#define HAVE_FIPS$'; }; then
+            echo "Cannot read the FIPS version of the wolfSSL package"
+            exit 1
+          fi
+          LOGIN_REFUSED=0
+          if [ "${FIPS_MAJOR:-0}" -ge 7 ] && [ -z "${{ matrix.force_fail }}" ]; then
+            LOGIN_REFUSED=1
+          fi
+
+          run_iperf "--rsa-private-key-path $KEY_DIR/rsa_private_unprotected.pem
+            --authorized-users-path $KEY_DIR/credentials.csv" \
+            "--rsa-public-key-path $KEY_DIR/rsa_public.pem --user $IPERF3_USER"
+
+          if [ $LOGIN_REFUSED -eq 1 ]; then
+            if [ $TEST_RESULT -eq 1 ] && \
+                grep -q "RSA encryption is not allowed with FIPS v7" \
+                  $IPERF3_TEST_LOG; then
+              echo "FIPS v7 refused the login, testing without one"
+              run_iperf "" ""
+            else
+              echo "FAIL: FIPS v7 did not refuse the login"
+              TEST_RESULT=1
             fi
-            sleep 0.1
-          done
-
-          # Run the client
-          $IPERF3_EXECUTABLE -c localhost -i $IPERF3_TEST_INTERVAL -t $IPERF3_TEST_DURATION \
-            --rsa-public-key-path $KEY_DIR/rsa_public.pem \
-            --user $IPERF3_USER 2>&1 | tee $IPERF3_TEST_LOG
-          TEST_RESULT=${PIPESTATUS[0]}
-
-          kill $SERVER_PID 2>/dev/null || true
-          wait $SERVER_PID || true
-          echo "--- iperf server output ---"
-          cat iperf-server.log
+          fi
 
           $GITHUB_WORKSPACE/.github/scripts/check-workflow-result.sh $TEST_RESULT ${{ matrix.force_fail }} iperf

@@ -143,6 +143,7 @@ void test_gate_open(TEST_GATE* gate, int count);
 
 int test_logging(void *data);
 int test_fips_v7_services(void *data);
+int test_fips_v7_not_approved(void *data);
 int test_ct_masks(void *data);
 int test_fips_v7_rejections(void *data);
 int test_fips_v7_pbkdf2_iterations(void *data);
@@ -432,6 +433,9 @@ int test_verify_named_md(EVP_PKEY *pkey, int padMode, const EVP_MD *md,
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && \
     !defined(WP_ALLOW_NON_FIPS)
     #define TEST_SHA1_SIG_VERIFIES 0
+    /* wolfProvider refuses what the module completes but does not approve. */
+    #define TEST_FIPS_V7_REFUSED
+    int test_fips_v7_not_supported(void);
 #else
     #define TEST_SHA1_SIG_VERIFIES 1
 #endif

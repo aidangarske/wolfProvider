@@ -123,7 +123,30 @@ static int wp_kdf_hkdf_set_ctx_params(wp_HkdfCtx* ctx,
 
 
 /**
+ * Create a new HKDF or TLS 1.3 KDF context object.
+ *
+ * @param [in] provCtx  wolfProvider context object.
+ * @return  NULL on failure.
+ * @return  HKDF context object.
+ */
+static wp_HkdfCtx* wp_hkdf_base_new(WOLFPROV_CTX* provCtx)
+{
+    wp_HkdfCtx* ctx = NULL;
+
+    if (wolfssl_prov_is_running()) {
+        ctx = OPENSSL_zalloc(sizeof(*ctx));
+    }
+    if (ctx != NULL) {
+        ctx->provCtx = provCtx;
+    }
+
+    return ctx;
+}
+
+/**
  * Create a new HKDF context object.
+ *
+ * The FIPS v7 module approves HKDF only inside the TLS 1.3 KDF.
  *
  * @param [in] provCtx  wolfProvider context object.
  * @return  NULL on failure.
@@ -133,11 +156,8 @@ static wp_HkdfCtx* wp_kdf_hkdf_new(WOLFPROV_CTX* provCtx)
 {
     wp_HkdfCtx* ctx = NULL;
 
-    if (wolfssl_prov_is_running()) {
-        ctx = OPENSSL_zalloc(sizeof(*ctx));
-    }
-    if (ctx != NULL) {
-        ctx->provCtx = provCtx;
+    if (wp_fips_service_ok("HKDF")) {
+        ctx = wp_hkdf_base_new(provCtx);
     }
 
     return ctx;
@@ -207,7 +227,7 @@ static wp_HkdfCtx* wp_kdf_hkdf_dup(wp_HkdfCtx* src)
     wp_HkdfCtx* dst = NULL;
 
     if (wolfssl_prov_is_running()) {
-        dst = wp_kdf_hkdf_new(src->provCtx);
+        dst = wp_hkdf_base_new(src->provCtx);
     }
     if (dst != NULL) {
         int ok = 1;
@@ -778,6 +798,11 @@ static int wp_kdf_tls1_3_derive(wp_HkdfCtx* ctx, unsigned char* key,
     if (ok && !wp_kdf_tls1_3_set_ctx_params(ctx, params)) {
         ok = 0;
     }
+    /* The FIPS v7 module takes SHA-512 here but does not approve it. */
+    if (ok && (ctx->mdType == WC_HASH_TYPE_SHA512) &&
+            (!wp_fips_service_ok("The TLS 1.3 KDF with SHA-512"))) {
+        ok = 0;
+    }
 
     if (ok) {
         if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY) {
@@ -866,7 +891,7 @@ static const OSSL_PARAM* wp_kdf_tls1_3_settable_ctx_params(wp_HkdfCtx* ctx,
 
 /** Dispatch table for TLS 1.3 HKDF functions implemented using wolfSSL. */
 const OSSL_DISPATCH wp_kdf_tls1_3_kdf_functions[] = {
-    { OSSL_FUNC_KDF_NEWCTX,          (DFUNC)wp_kdf_hkdf_new                   },
+    { OSSL_FUNC_KDF_NEWCTX,          (DFUNC)wp_hkdf_base_new                  },
     { OSSL_FUNC_KDF_DUPCTX,          (DFUNC)wp_kdf_hkdf_dup                   },
     { OSSL_FUNC_KDF_FREECTX,         (DFUNC)wp_kdf_hkdf_free                  },
     { OSSL_FUNC_KDF_RESET,           (DFUNC)wp_kdf_hkdf_reset                 },

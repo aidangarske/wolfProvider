@@ -595,6 +595,35 @@ static const unsigned char rsa_pss_key_der_2048_pkcs8_noparams[] =
 };
 
 
+/* Bytes to sign with PKCS #1.5 padding and no digest named. */
+#ifdef TEST_FIPS_V7_REFUSED
+    #define TEST_RSA_RAW_TBS_SZ (19 + 32)
+#else
+    #define TEST_RSA_RAW_TBS_SZ 20
+#endif
+
+/* FIPS v7 only signs with a PSS salt as long as the digest. */
+#ifdef TEST_FIPS_V7_REFUSED
+    #define TEST_RSA_PSS_SALT RSA_PSS_SALTLEN_DIGEST
+#else
+    #define TEST_RSA_PSS_SALT 0
+#endif
+
+/* FIPS v7 only takes the DigestInfo of an approved hash, here SHA-256. */
+static void test_rsa_raw_tbs(unsigned char *buf)
+{
+#ifdef TEST_FIPS_V7_REFUSED
+    static const unsigned char sha256Hdr[] = {
+        0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+        0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
+    };
+
+    memcpy(buf, sha256Hdr, sizeof(sha256Hdr));
+#else
+    (void)buf;
+#endif
+}
+
 static int test_rsa_sign_verify_pad(int padMode, const EVP_MD *md,
     const EVP_MD *mgf1Md, int saltlen)
 {
@@ -608,7 +637,7 @@ static int test_rsa_sign_verify_pad(int padMode, const EVP_MD *md,
 #endif
     unsigned char *rsaSig = NULL;
     size_t rsaSigLen = 0;
-    size_t bufLen = 20;
+    size_t bufLen = TEST_RSA_RAW_TBS_SZ;
     unsigned char *buf = NULL;
     const unsigned char *p = rsa_key_der_2048;
     const char *md_name = NULL;
@@ -644,6 +673,9 @@ static int test_rsa_sign_verify_pad(int padMode, const EVP_MD *md,
         /* Set the MSB to 0 so there's no chance the number is too large for the
          * RSA modulus. */
         buf[0] = 0;
+    }
+    if (err == 0 && padMode == RSA_PKCS1_PADDING) {
+        test_rsa_raw_tbs(buf);
     }
 
     /* Don't run these first tests in the case of PSS, which is strictly for
@@ -756,7 +788,7 @@ static int test_rsa_sign_verify_recover(int padMode)
 #endif
     unsigned char *rsaSig = NULL;
     size_t rsaSigLen = 0;
-    size_t bufLen = 20;
+    size_t bufLen = TEST_RSA_RAW_TBS_SZ;
     unsigned char *buf = NULL;
     const unsigned char *p = rsa_key_der_2048;
 
@@ -778,6 +810,7 @@ static int test_rsa_sign_verify_recover(int padMode)
     }
     if (err == 0) {
         err = RAND_bytes(buf, (int)bufLen) == 0;
+        test_rsa_raw_tbs(buf);
     }
 
     if (err == 0) {
@@ -1172,24 +1205,25 @@ int test_rsa_sign_verify_pss(void *data)
     if (err == 0) {
         /* Use SHA-256 for MD and MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha256(),
-                                      EVP_sha256(), 0) == 1;
+                                      EVP_sha256(), TEST_RSA_PSS_SALT) == 1;
     }
 #endif
 #ifdef WP_HAVE_SHA384
     if (err == 0) {
         /* Use SHA-384 for MD and MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha384(),
-                                      EVP_sha384(), 0) == 1;
+                                      EVP_sha384(), TEST_RSA_PSS_SALT) == 1;
     }
 #endif
 #ifdef WP_HAVE_SHA512
     if (err == 0) {
         /* Use SHA-512 for MD and MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha512(),
-                                      EVP_sha512(), 0) == 1;
+                                      EVP_sha512(), TEST_RSA_PSS_SALT) == 1;
     }
 #endif
-#if defined(WP_HAVE_SHA384) && defined(WP_HAVE_SHA512)
+#if defined(WP_HAVE_SHA384) && defined(WP_HAVE_SHA512) && \
+    !defined(TEST_FIPS_V7_REFUSED)
     if (err == 0) {
         /* Use SHA-384 for MD and SHA-512 for MGF1 MD. */
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha384(),
@@ -1287,11 +1321,13 @@ int test_rsa_pss_salt(void *data)
 
     (void)data;
 
+#ifndef TEST_FIPS_V7_REFUSED
     if (err == 0) {
         PRINT_MSG("Salt length = 0 (no salt)");
         err = test_rsa_sign_verify_pad(RSA_PKCS1_PSS_PADDING, EVP_sha256(),
                 EVP_sha256(), 0) == 1;
     }
+#endif
     if (err == 0) {
         PRINT_MSG("Salt length = maximum");
 #ifdef WP_TEST_PSS_SALT_MAY_CAP
@@ -1951,7 +1987,11 @@ int test_rsa_verify_md_len_mismatch(void *data)
         { 1, 1,  32, 0 },
         { 1, 1, 150, 0 },
         { 1, 0, 150, 0 },
+    #ifdef TEST_FIPS_V7_REFUSED
+        { 1, 0, 200, 0 },
+    #else
         { 1, 0, 200, 1 },
+    #endif
     };
     int err;
     int res;
@@ -2518,7 +2558,7 @@ int test_rsa_pkey_invalid_key_size(void *data) {
 #endif /* HAVE_FIPS || HAVE_FIPS_VERSION */
     unsigned char *rsaSig = NULL;
     size_t rsaSigLen = 0;
-    unsigned char buf[20];
+    unsigned char buf[TEST_RSA_RAW_TBS_SZ];
 
     (void)data;
     (void)rsa_key_der_256;
@@ -2537,6 +2577,7 @@ int test_rsa_pkey_invalid_key_size(void *data) {
     }
     if (err == 0) {
         err = RAND_bytes(buf, sizeof(buf)) == 0;
+        test_rsa_raw_tbs(buf);
     }
 
     if ((err == 0) && (!noKeyLimits)) {
@@ -2545,7 +2586,8 @@ int test_rsa_pkey_invalid_key_size(void *data) {
             &rsaSigLen, 0, NULL, NULL) == 0;
     }
 
-#if defined(HAVE_FIPS) || defined(HAVE_FIPS_VERSION)
+#if (defined(HAVE_FIPS) || defined(HAVE_FIPS_VERSION)) && \
+    !defined(TEST_FIPS_V7_REFUSED)
     if (err == 0) {
         PRINT_MSG("Sign with OpenSSL and verify with wolfProvider using a "
             "1024-bit key.");
@@ -4902,7 +4944,14 @@ int test_rsa_sha512_256_dupctx(void *data)
 
 #define WP_CONC_THREADS     4
 #define WP_CONC_ITERS       30
-#define WP_CONC_RSA_SZ      256
+/* FIPS v7 approves raw decryption with 3072-bit keys, not 2048. */
+#ifdef TEST_FIPS_V7_REFUSED
+    #define WP_CONC_RSA_SZ  384
+    #define WP_CONC_ENC_CTX osslLibCtx
+#else
+    #define WP_CONC_RSA_SZ  256
+    #define WP_CONC_ENC_CTX wpLibCtx
+#endif
 
 /* Per-thread state; pkey is deliberately shared by every worker. */
 typedef struct {
@@ -4911,6 +4960,7 @@ typedef struct {
     int       err;
 } WP_CONC_ARG;
 
+#ifndef TEST_FIPS_V7_REFUSED
 /* RSASVE encapsulate then decapsulate, checking the secret round-trips. */
 static int test_rsa_conc_kem(EVP_PKEY *pkey)
 {
@@ -4963,6 +5013,7 @@ static int test_rsa_conc_kem(EVP_PKEY *pkey)
 
     return err;
 }
+#endif /* !TEST_FIPS_V7_REFUSED */
 
 #ifdef WOLFSSL_RSA_KEY_CHECK
 /* Pairwise check runs wc_CheckRsaKey() through wp_rsa_validate(). */
@@ -4986,6 +5037,7 @@ static void* test_rsa_conc_worker(void *arg)
 {
     WP_CONC_ARG *a = (WP_CONC_ARG *)arg;
     unsigned char hash[32];
+    unsigned char tbs[TEST_RSA_RAW_TBS_SZ];
     unsigned char msg[32];
     unsigned char sig[WP_CONC_RSA_SZ];
     unsigned char ct[WP_CONC_RSA_SZ];
@@ -4996,6 +5048,8 @@ static void* test_rsa_conc_worker(void *arg)
 
     /* Distinct data per thread so a crossed result is a mismatch. */
     memset(hash, (unsigned char)(0x5A + a->id), sizeof(hash));
+    memset(tbs, (unsigned char)(0x5A + a->id), sizeof(tbs));
+    test_rsa_raw_tbs(tbs);
     memset(msg, (unsigned char)(0xA5 - a->id), sizeof(msg));
     /* Leading zero keeps the raw value below the modulus. */
     memset(nopad, (unsigned char)(0x33 + a->id), sizeof(nopad));
@@ -5003,27 +5057,30 @@ static void* test_rsa_conc_worker(void *arg)
 
     for (i = 0; (err == 0) && (i < WP_CONC_ITERS); i++) {
         sigLen = sizeof(sig);
-        err = test_pkey_sign(a->pkey, wpLibCtx, hash, sizeof(hash), sig,
+        err = test_pkey_sign(a->pkey, wpLibCtx, tbs, sizeof(tbs), sig,
             &sigLen, RSA_PKCS1_PADDING, NULL, NULL);
         if (err == 0) {
-            err = test_pkey_verify(a->pkey, wpLibCtx, hash, sizeof(hash), sig,
+            err = test_pkey_verify(a->pkey, wpLibCtx, tbs, sizeof(tbs), sig,
                 sigLen, RSA_PKCS1_PADDING, NULL, NULL);
         }
         if (err == 0) {
-            err = test_pkey_verify_recover(a->pkey, wpLibCtx, hash,
-                sizeof(hash), sig, sigLen, RSA_PKCS1_PADDING);
+            err = test_pkey_verify_recover(a->pkey, wpLibCtx, tbs,
+                sizeof(tbs), sig, sigLen, RSA_PKCS1_PADDING);
         }
 #ifdef WP_HAVE_SHA256
         if (err == 0) {
             sigLen = sizeof(sig);
             err = test_digest_sign(a->pkey, wpLibCtx, msg, sizeof(msg),
-                "SHA256", EVP_sha256(), sig, &sigLen, RSA_PKCS1_PSS_PADDING, 0);
+                "SHA256", EVP_sha256(), sig, &sigLen, RSA_PKCS1_PSS_PADDING,
+                TEST_RSA_PSS_SALT);
         }
         if (err == 0) {
             err = test_digest_verify(a->pkey, wpLibCtx, msg, sizeof(msg),
-                "SHA256", EVP_sha256(), sig, sigLen, RSA_PKCS1_PSS_PADDING, 0);
+                "SHA256", EVP_sha256(), sig, sigLen, RSA_PKCS1_PSS_PADDING,
+                TEST_RSA_PSS_SALT);
         }
 #endif /* WP_HAVE_SHA256 */
+#ifndef TEST_FIPS_V7_REFUSED
         if (err == 0) {
             err = test_pkey_enc(a->pkey, wpLibCtx, msg, sizeof(msg), ct,
                 sizeof(ct), RSA_PKCS1_PADDING, NULL, NULL);
@@ -5047,6 +5104,7 @@ static void* test_rsa_conc_worker(void *arg)
         if (err == 0) {
             err = test_rsa_conc_kem(a->pkey);
         }
+#endif /* !TEST_FIPS_V7_REFUSED */
 #if defined(WP_HAVE_SHA256) && defined(TEST_RSA_X931_NO_PAD_SIG)
         if (err == 0) {
             sigLen = sizeof(sig);
@@ -5075,8 +5133,8 @@ static void* test_rsa_conc_worker(void *arg)
         }
 #endif
         if (err == 0) {
-            err = test_pkey_enc(a->pkey, wpLibCtx, nopad, sizeof(nopad), ct,
-                sizeof(ct), RSA_NO_PADDING, NULL, NULL);
+            err = test_pkey_enc(a->pkey, WP_CONC_ENC_CTX, nopad, sizeof(nopad),
+                ct, sizeof(ct), RSA_NO_PADDING, NULL, NULL);
         }
         if (err == 0) {
             err = test_pkey_dec(a->pkey, wpLibCtx, nopad, sizeof(nopad), ct,
@@ -5095,17 +5153,24 @@ int test_rsa_concurrent_ops(void *data)
     int i;
     int created = 0;
     EVP_PKEY *pkey = NULL;
+#ifndef TEST_FIPS_V7_REFUSED
     const unsigned char *p = rsa_key_der_2048;
+#endif
     WP_CONC_ARG args[WP_CONC_THREADS];
     pthread_t threads[WP_CONC_THREADS];
-    unsigned char warm[32];
+    unsigned char warm[TEST_RSA_RAW_TBS_SZ];
     unsigned char warmSig[WP_CONC_RSA_SZ];
     size_t warmLen;
 
     (void)data;
 
     PRINT_MSG("Load one RSA key to be shared by every thread");
+#ifdef TEST_FIPS_V7_REFUSED
+    pkey = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "RSA",
+        (size_t)WP_CONC_RSA_SZ * 8);
+#else
     pkey = d2i_PrivateKey(EVP_PKEY_RSA, NULL, &p, sizeof(rsa_key_der_2048));
+#endif
     err = pkey == NULL;
 
     if (err == 0) {
@@ -5118,6 +5183,7 @@ int test_rsa_concurrent_ops(void *data)
         /* Populate the key's provider-side export cache before threading;
          * OpenSSL's lazy legacy export is not what this test covers. */
         memset(warm, 0x11, sizeof(warm));
+        test_rsa_raw_tbs(warm);
         warmLen = sizeof(warmSig);
         err = test_pkey_sign(pkey, wpLibCtx, warm, sizeof(warm), warmSig,
             &warmLen, RSA_PKCS1_PADDING, NULL, NULL);

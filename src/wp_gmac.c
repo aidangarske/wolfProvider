@@ -497,6 +497,11 @@ static int wp_gmac_set_param_iv(wp_GmacCtx* macCtx, const OSSL_PARAM params[])
         if (len > AES_BLOCK_SIZE) {
             ok = 0;
         }
+        /* The FIPS v7 module takes these lengths but does not approve them. */
+        if (ok && (len > GCM_NONCE_MID_SZ) && (len < AES_BLOCK_SIZE) &&
+                (!wp_fips_service_ok("GMAC with this IV length"))) {
+            ok = 0;
+        }
         if (ok) {
             XMEMCPY(macCtx->iv, data, len);
             macCtx->ivLen = len;

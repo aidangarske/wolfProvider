@@ -465,6 +465,10 @@ static int wp_aes_xts_update(wp_AesXtsCtx *ctx, unsigned char *out,
     if (ok && ((inLen < AES_BLOCK_SIZE) || (inLen > WP_AES_XTS_MAX_BYTES))) {
         ok = 0;
     }
+    if (ok && ((inLen % AES_BLOCK_SIZE) != 0) &&
+            (!wp_fips_service_ok("AES-XTS with a partial block"))) {
+        ok = 0;
+    }
     if (ok) {
         if (ctx->enc) {
             rc = wc_AesXtsEncrypt(&ctx->xts, out, in, (word32)inLen, ctx->iv,

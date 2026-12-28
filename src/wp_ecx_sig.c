@@ -714,6 +714,10 @@ static int wp_ed448_digest_verify(wp_EcxSigCtx *ctx, unsigned char *sig,
     if (!wolfssl_prov_is_running()) {
         ok = 0;
     }
+    /* The FIPS v7 module does this, but only approves Ed448 for signing. */
+    if (ok && (!wp_fips_service_ok("Ed448 verification"))) {
+        ok = 0;
+    }
     if (ok && (sigLen != ED448_SIG_SIZE)) {
         ok = 0;
     }

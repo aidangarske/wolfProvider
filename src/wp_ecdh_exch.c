@@ -188,6 +188,12 @@ static int wp_ecdh_init(wp_EcdhCtx* ctx, wp_Ecc* ecc, const OSSL_PARAM params[])
     if (!wolfssl_prov_is_running()) {
         ok = 0;
     }
+    /* The FIPS v7 module does this, but only approves P-224 for ECDSA. */
+    if (ok && (ecc != NULL) &&
+            (wc_ecc_get_curve_id(wp_ecc_get_key(ecc)->idx) ==
+            ECC_SECP224R1) && (!wp_fips_service_ok("ECDH with P-224"))) {
+        ok = 0;
+    }
     if (ok) {
         WP_CHECK_FIPS_ALGO(WP_CAST_ALGO_ECDH);
     }

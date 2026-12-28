@@ -3175,13 +3175,18 @@ int test_aes_aead_ctx_copy(void *data)
 /******************************************************************************/
 
 #ifdef WP_HAVE_AESCCM
+#ifdef TEST_FIPS_V7_REFUSED
+    #define TEST_CCM_NONCE_LEN 12
+#else
+    #define TEST_CCM_NONCE_LEN 13
+#endif
 
 int test_aes128_ccm(void *data)
 {
     int err = 0;
 
     /* test with default length field (L) */
-    err = test_aes_tag(data, "AES-128-CCM", 16, 13, 1, 0);
+    err = test_aes_tag(data, "AES-128-CCM", 16, TEST_CCM_NONCE_LEN, 1, 0);
 
     return err;
 }
@@ -3193,7 +3198,7 @@ int test_aes192_ccm(void *data)
     int err = 0;
 
     /* test with default length field (L) */
-    err = test_aes_tag(data, "AES-192-CCM", 24, 13, 1, 0);
+    err = test_aes_tag(data, "AES-192-CCM", 24, TEST_CCM_NONCE_LEN, 1, 0);
 
     return err;
 }
@@ -3205,7 +3210,7 @@ int test_aes256_ccm(void *data)
     int err = 0;
 
     /* test with default length field (L) */
-    err = test_aes_tag(data, "AES-256-CCM", 32, 13, 1, 0);
+    err = test_aes_tag(data, "AES-256-CCM", 32, TEST_CCM_NONCE_LEN, 1, 0);
 
     return err;
 }
@@ -3232,7 +3237,7 @@ static int test_aes_ccm_bad_tag_helper(OSSL_LIB_CTX *libCtx,
     EVP_CIPHER *cipher = NULL;
     EVP_CIPHER_CTX *ctx = NULL;
     unsigned char key[32];
-    unsigned char iv[13];
+    unsigned char iv[TEST_CCM_NONCE_LEN];
     unsigned char aad[] = "additional data";
     unsigned char pt[] = "CCM plaintext for tag test";
     int ptLen = (int)(sizeof(pt) - 1);
@@ -3347,7 +3352,7 @@ static int test_aes_ccm_ctx_reuse_helper(OSSL_LIB_CTX *libCtx,
     EVP_CIPHER *cipher = NULL;
     EVP_CIPHER_CTX *ctx = NULL;
     unsigned char key[32];
-    unsigned char iv[13];
+    unsigned char iv[TEST_CCM_NONCE_LEN];
     unsigned char aad[] = "additional data";
     unsigned char pt[] = "CCM plaintext for reuse test";
     int ptLen = (int)(sizeof(pt) - 1);
@@ -3498,7 +3503,7 @@ static int test_aes_ccm_oneshot_enc_helper(OSSL_LIB_CTX *libCtx,
     EVP_CIPHER *cipher = NULL;
     EVP_CIPHER_CTX *ctx = NULL;
     unsigned char key[32];
-    unsigned char iv[13];
+    unsigned char iv[TEST_CCM_NONCE_LEN];
     unsigned char aad[] = "additional data";
     unsigned char pt[] = "CCM one-shot plaintext";
     int ptLen = (int)(sizeof(pt) - 1);
@@ -3646,8 +3651,8 @@ static int test_aes_ccm_iv_reuse_helper(OSSL_LIB_CTX *libCtx,
     EVP_CIPHER *cipher = NULL;
     EVP_CIPHER_CTX *ctx = NULL;
     unsigned char key[32];
-    unsigned char iv[13];
-    unsigned char iv2[13];
+    unsigned char iv[TEST_CCM_NONCE_LEN];
+    unsigned char iv2[TEST_CCM_NONCE_LEN];
     unsigned char aad[] = "additional data";
     unsigned char pt[] = "CCM plaintext for IV reuse test";
     int ptLen = (int)(sizeof(pt) - 1);
@@ -3791,7 +3796,7 @@ static int test_aes_ccm_tag_len_helper(OSSL_LIB_CTX *libCtx,
     int i;
     EVP_CIPHER *cipher = NULL;
     EVP_CIPHER_CTX *ctx = NULL;
-    unsigned char iv[13];
+    unsigned char iv[TEST_CCM_NONCE_LEN];
     unsigned char tag[16];
     static const int invalidLen[] = { 1, 2, 3, 5, 7, 9 };
     static const int validLen[] = { 4, 6, 8, 10, 12, 14, 16 };

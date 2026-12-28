@@ -493,7 +493,7 @@ static int wp_ecdsa_setup_md(wp_EcdsaSigCtx *ctx, const char *mdName,
             (hashType == WC_HASH_TYPE_MD5)) {
             ok = 0;
         }
-        if (ok && (!wp_fips_sig_md_ok(hashType, op))) {
+        if (ok && (!wp_fips_sig_md_ok(hashType, op, 0))) {
             ok = 0;
         }
 

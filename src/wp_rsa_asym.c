@@ -262,6 +262,9 @@ static int wp_rsaa_encrypt_init(wp_RsaAsymCtx* ctx, wp_Rsa* rsa,
     if (!wolfssl_prov_is_running()) {
         ok = 0;
     }
+    else if (!wp_fips_service_ok("RSA encryption")) {
+        ok = 0;
+    }
     else {
         ok = wp_rsaa_init(ctx, rsa, params, EVP_PKEY_OP_ENCRYPT);
     }
@@ -434,6 +437,12 @@ static int wp_rsaa_decrypt(wp_RsaAsymCtx* ctx, unsigned char* out,
         ok = 0;
     }
     else if (!wp_rsa_check_key_size(ctx->rsa, 1)) {
+        ok = 0;
+    }
+    /* FIPS v7 approves only the raw operation, with 3072 and 4096-bit keys. */
+    else if (((ctx->padMode != RSA_NO_PADDING) ||
+            (wp_rsa_get_bits(ctx->rsa) < 3072)) &&
+            (!wp_fips_service_ok("RSA decryption with this padding or key"))) {
         ok = 0;
     }
     else if (out == NULL) {

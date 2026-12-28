@@ -296,6 +296,21 @@ static int wp_kdf_pbkdf2_derive(wp_Pbkdf2Ctx* ctx, unsigned char* key,
             ok = 0;
         }
     }
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    /* The FIPS v7 module takes these digests but does not approve them. */
+#ifndef WOLFSSL_NOSHA512_224
+    if (ok && (ctx->mdType == WC_HASH_TYPE_SHA512_224) &&
+            (!wp_fips_service_ok("PBKDF2 with this digest"))) {
+        ok = 0;
+    }
+#endif
+#ifndef WOLFSSL_NOSHA512_256
+    if (ok && (ctx->mdType == WC_HASH_TYPE_SHA512_256) &&
+            (!wp_fips_service_ok("PBKDF2 with this digest"))) {
+        ok = 0;
+    }
+#endif
+#endif
     /* The FIPS v7 module leaves the iteration floor to its caller. */
     if (ok && (!wp_fips_pbkdf2_iter_ok(ctx->iterations))) {
         WOLFPROV_MSG_DEBUG(WP_LOG_COMP_PBKDF2,

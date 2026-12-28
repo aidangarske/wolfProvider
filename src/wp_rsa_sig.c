@@ -159,7 +159,7 @@ static int wp_rsa_setup_md(wp_RsaSigCtx* ctx, const char* mdName,
         {
             ok = 0;
         }
-        if (ok && (!wp_fips_sig_md_ok(hashType, op))) {
+        if (ok && (!wp_fips_sig_md_ok(hashType, op, 1))) {
             ok = 0;
         }
         if (ok) {
@@ -226,7 +226,7 @@ static int wp_rsa_setup_mgf1_md(wp_RsaSigCtx* ctx, const char* mdName,
         }
         /* Asked as a verify, so only FIPS v7 and later refuse SHA-1 here. */
         if (ok && (mgf == WC_MGF1SHA1) &&
-                (!wp_fips_sig_md_ok(WC_HASH_TYPE_SHA, EVP_PKEY_OP_VERIFY))) {
+                (!wp_fips_sig_md_ok(WC_HASH_TYPE_SHA, EVP_PKEY_OP_VERIFY, 1))) {
             ok = 0;
         }
         if (ok && ctx->mgfSet && (ctx->mgf != mgf)) {
@@ -535,6 +535,9 @@ static int wp_rsa_signverify_init(wp_RsaSigCtx* ctx, wp_Rsa* rsa,
     }
     if (ok) {
         ctx->op = op;
+    #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+        ctx->saltLen = wp_rsa_pss_default_salt_len(op);
+    #endif
 
         if (!wp_rsa_set_ctx_params(ctx, params)) {
             ok = 0;
@@ -619,6 +622,55 @@ static int wp_rsa_sign_init(wp_RsaSigCtx* ctx, wp_Rsa* rsa,
 }
 
 /**
+ * Check data that is signed or verified with no digest named.
+ *
+ * The FIPS v7 module pads any data, but only approves the DigestInfo of a hash
+ * it approves for RSA signatures.
+ *
+ * @param [in] ctx   RSA signature context object.
+ * @param [in] data  Data that goes under the PKCS #1.5 padding.
+ * @param [in] len   Length of data in bytes.
+ * @return  1 when a digest is named or the data may be used.
+ * @return  0 when the data is refused.
+ */
+static int wp_rsa_digest_info_ok(const wp_RsaSigCtx* ctx,
+    const unsigned char* data, size_t len)
+{
+    int ok = 1;
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && \
+    !defined(WP_ALLOW_NON_FIPS)
+    static const enum wc_HashType types[] = {
+        WC_HASH_TYPE_SHA224, WC_HASH_TYPE_SHA256, WC_HASH_TYPE_SHA384,
+        WC_HASH_TYPE_SHA512
+    };
+    unsigned char encoded[MAX_DER_DIGEST_SZ];
+    size_t i;
+    int dLen;
+
+    if (ctx->hash.type == WC_HASH_TYPE_NONE) {
+        ok = 0;
+    }
+    for (i = 0; (!ok) && (i < sizeof(types) / sizeof(*types)); i++) {
+        dLen = wc_HashGetDigestSize(types[i]);
+        ok = (data != NULL) && (dLen > 0) && (len > (size_t)dLen) &&
+            (len <= sizeof(encoded)) &&
+            (wc_EncodeSignature(encoded, data + len - dLen, (word32)dLen,
+                wc_HashGetOID(types[i])) == (word32)len) &&
+            (XMEMCMP(encoded, data, len) == 0);
+    }
+    if (!ok) {
+        ok = wp_fips_service_ok("An RSA signature over this data");
+    }
+#else
+    (void)ctx;
+    (void)data;
+    (void)len;
+#endif
+
+    return ok;
+}
+
+/**
  * Sign the data using RSA PKCS #1.5 padding.
  *
  * @param [in, out] ctx      RSA signature context object.
@@ -677,6 +729,9 @@ static int wp_rsa_sign_pkcs1(wp_RsaSigCtx* ctx, unsigned char* sig,
             tbsLen = encodedDigestLen;
         }
     }
+    else if (!wp_rsa_digest_info_ok(ctx, tbs, tbsLen)) {
+        ok = 0;
+    }
     if (ok) {
         if ((!WP_FITS_WORD32(tbsLen)) || (!WP_FITS_WORD32(sigSize))) {
             ok = 0;
@@ -709,6 +764,43 @@ static int wp_rsa_sign_pkcs1(wp_RsaSigCtx* ctx, unsigned char* sig,
     return ok;
 }
 
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+/**
+ * Check that the PSS parameters are ones FIPS v7 approves.
+ *
+ * @param [in] ctx  RSA signature context object.
+ * @return  1 when approved.
+ * @return  0 when not approved.
+ */
+static int wp_rsa_pss_params_ok(wp_RsaSigCtx* ctx)
+{
+    int ok = 1;
+    int mgf = WC_MGF1NONE;
+
+    switch ((int)ctx->hash.type) {
+        case WC_HASH_TYPE_SHA224:
+            mgf = WC_MGF1SHA224;
+            break;
+        case WC_HASH_TYPE_SHA256:
+            mgf = WC_MGF1SHA256;
+            break;
+        case WC_HASH_TYPE_SHA384:
+            mgf = WC_MGF1SHA384;
+            break;
+        case WC_HASH_TYPE_SHA512:
+            mgf = WC_MGF1SHA512;
+            break;
+        default:
+            break;
+    }
+    if (ctx->mgf != mgf) {
+        ok = wp_fips_service_ok("RSA-PSS with a different MGF1 digest");
+    }
+
+    return ok;
+}
+#endif
+
 /**
  * Sign the data using RSA PS5 padding.
  *
@@ -740,6 +832,17 @@ static int wp_rsa_sign_pss(wp_RsaSigCtx* ctx, unsigned char* sig,
         if ((!WP_FITS_WORD32(tbsLen)) || (!WP_FITS_WORD32(sigSize))) {
             ok = 0;
         }
+    #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+        if (ok && (!wp_rsa_pss_params_ok(ctx))) {
+            ok = 0;
+        }
+        /* FIPS v7 only approves signing with a salt as long as the digest. */
+        if (ok && (saltLen != RSA_PSS_SALT_LEN_DEFAULT) &&
+                (saltLen != wc_HashGetDigestSize(ctx->hash.type)) &&
+                (!wp_fips_service_ok("RSA-PSS signing with this salt"))) {
+            ok = 0;
+        }
+    #endif
         if (ok && (wp_lock(wp_rsa_get_mutex(ctx->rsa)) != 1)) {
             ok = 0;
         }
@@ -1172,6 +1275,9 @@ static int wp_rsa_verify_pkcs1(wp_RsaSigCtx* ctx, const unsigned char* sig,
             tbsLen) != 0)))) {
         ok = 0;
     }
+    if (ok && (!wp_rsa_digest_info_ok(ctx, tbs, tbsLen))) {
+        ok = 0;
+    }
 
     WOLFPROV_LEAVE(WP_LOG_COMP_RSA, __FILE__ ":" WOLFPROV_STRINGIZE(__LINE__), ok);
     return ok;
@@ -1212,6 +1318,11 @@ static int wp_rsa_verify_pss(wp_RsaSigCtx* ctx, const unsigned char* sig,
     {
         ok = wp_rsa_setup_md(ctx, WP_RSA_DEFAULT_MD, NULL, EVP_PKEY_OP_VERIFY);
     }
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    if (ok && (!wp_rsa_pss_params_ok(ctx))) {
+        ok = 0;
+    }
+#endif
     if (ok) {
         saltLen = wp_pss_salt_len_to_wc(ctx->saltLen,
 #if LIBWOLFSSL_VERSION_HEX >= 0x05007004
@@ -1717,6 +1828,12 @@ static int wp_rsa_verify_recover(wp_RsaSigCtx* ctx, unsigned char* rout,
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "RSA verify recover", rc);
             ok = 0;
         }
+    }
+    if (ok && (rout != NULL) && (decrypted == NULL) &&
+            (ctx->padMode == RSA_PKCS1_PADDING) &&
+            (!wp_rsa_digest_info_ok(ctx, rout, (size_t)rc))) {
+        OPENSSL_cleanse(rout, (size_t)rc);
+        ok = 0;
     }
     if (ok && (decrypted != NULL)) {
         dLen = wc_HashGetDigestSize(hashType);

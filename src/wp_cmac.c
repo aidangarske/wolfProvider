@@ -490,6 +490,30 @@ static int wp_cmac_set_param_key(wp_CmacCtx* macCtx, const OSSL_PARAM params[])
 }
 
 /**
+ * Check that a MAC length in the parameters is one FIPS v7 approves.
+ *
+ * As in OpenSSL, the length is not used: the whole block is always returned.
+ *
+ * @param [in] params  Array of parameters and values.
+ * @return  1 when there is no length or it is approved.
+ * @return  0 when not approved.
+ */
+static int wp_cmac_check_size(const OSSL_PARAM params[])
+{
+    int ok = 1;
+    size_t size = AES_BLOCK_SIZE;
+
+    if (!wp_params_get_size_t(params, OSSL_MAC_PARAM_SIZE, &size)) {
+        size = 0;
+    }
+    if ((size != 8) && (size != 12) && (size != AES_BLOCK_SIZE)) {
+        ok = wp_fips_service_ok("CMAC with this MAC length");
+    }
+
+    return ok;
+}
+
+/**
  * Set values into CMAC context object for the parameters in the array.
  *
  * @param [in, out] macCtx  CMAC context object.
@@ -504,7 +528,10 @@ static int wp_cmac_set_ctx_params(wp_CmacCtx* macCtx, const OSSL_PARAM params[])
     WOLFPROV_ENTER(WP_LOG_COMP_MAC, "wp_cmac_set_ctx_params");
 
     if (params != NULL) {
-        if (!wp_cmac_setup_cipher(macCtx, params)) {
+        if (!wp_cmac_check_size(params)) {
+            ok = 0;
+        }
+        if (ok && (!wp_cmac_setup_cipher(macCtx, params))) {
             ok = 0;
         }
         if (ok && (!wp_cmac_set_param_key(macCtx, params))) {

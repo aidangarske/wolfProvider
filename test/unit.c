@@ -211,6 +211,7 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_fips_legacy_key_decrypt, NULL),
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
     TEST_DECL(test_fips_v7_services, NULL),
+    TEST_DECL(test_fips_v7_not_approved, NULL),
 #endif
 #endif
     TEST_DECL(test_logging, &debug),
@@ -300,7 +301,7 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_tls1_prf, NULL),
     TEST_DECL(test_tls1_prf_dup, NULL),
 #endif
-#ifdef WP_HAVE_HKDF
+#if defined(WP_HAVE_HKDF) && !defined(TEST_FIPS_V7_REFUSED)
     TEST_DECL(test_hkdf, NULL),
     TEST_DECL(test_hkdf_dup, NULL),
 #endif
@@ -485,19 +486,21 @@ TEST_CASE test_case[] = {
     #ifdef WP_HAVE_SHA256
     TEST_DECL(test_rsa_verify_md_len_mismatch, NULL),
     #endif
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_rsa_enc_dec_pkcs1, NULL),
     TEST_DECL(test_rsa_enc_dec_oaep, NULL),
     TEST_DECL(test_rsa_enc_dec_nopad, NULL),
+#endif
     TEST_DECL(test_rsa_pkey_keygen, NULL),
     TEST_DECL(test_rsa_pkey_invalid_key_size, NULL),
 #ifndef WOLFPROV_QUICKTEST
     TEST_DECL(test_rsa_get_params, NULL),
 #endif
     TEST_DECL(test_rsa_sig_alg_id, NULL),
-#ifdef WP_HAVE_SHA512_224
+#if defined(WP_HAVE_SHA512_224) && !defined(TEST_FIPS_V7_REFUSED)
     TEST_DECL(test_rsa_sha512_224_dupctx, NULL),
 #endif
-#ifdef WP_HAVE_SHA512_256
+#if defined(WP_HAVE_SHA512_256) && !defined(TEST_FIPS_V7_REFUSED)
     TEST_DECL(test_rsa_sha512_256_dupctx, NULL),
 #endif
     TEST_DECL(test_rsa_pss_salt, NULL),
@@ -515,10 +518,14 @@ TEST_CASE test_case[] = {
 #endif
     TEST_DECL(test_rsa_null_init, NULL),
     TEST_DECL(test_rsa_param_prefix_match, NULL),
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_rsa_kem_prefix_match, NULL),
+#endif
     TEST_DECL(test_rsa_pss_mgf1_get_params, NULL),
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_rsa_kem, NULL),
     TEST_DECL(test_rsa_kem_modulus_sizes, NULL),
+#endif
     TEST_DECL(test_rsa_key_integrity, NULL),
     TEST_DECL(test_rsa_concurrent_ops, NULL),
     TEST_DECL(test_rsa_encoder_import_object, NULL),
@@ -542,7 +549,7 @@ TEST_CASE test_case[] = {
     #ifdef WP_HAVE_ECKEYGEN
         TEST_DECL(test_eckeygen_p224, NULL),
     #endif
-    #ifdef WP_HAVE_ECDH
+    #if defined(WP_HAVE_ECDH) && !defined(TEST_FIPS_V7_REFUSED)
     #ifdef WP_HAVE_ECKEYGEN
         TEST_DECL(test_ecdh_p224_keygen, NULL),
     #endif
