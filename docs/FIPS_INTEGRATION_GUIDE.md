@@ -192,6 +192,10 @@ the FIPS module has no Curve25519. SLH-DSA and LMS are not available in FIPS
 builds, so `--enable-pqc`, `--enable-slhdsa` and `--enable-lms` are rejected.
 An older FIPS module stops the build with an error.
 
+With FIPS v7, pure ML-DSA signing through `EVP_DigestSign*` and
+`EVP_PKEY_sign_message_*` accepts messages up to 64 MiB. Verification has no
+limit.
+
 ---
 
 ### Option B: Manual Build (Autotools)

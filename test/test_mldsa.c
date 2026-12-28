@@ -920,6 +920,119 @@ int test_mldsa_import_mismatched_pubpriv(void* data)
     return err;
 }
 
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+#define MLDSA_LIMIT_CHUNK_SZ (1024 * 1024)
+#define MLDSA_LIMIT_CHUNKS 64
+
+/* Sign 64 MiB in pieces, or check that one more byte is refused. */
+static int mldsa_sign_limit(EVP_PKEY* k, int useMsgApi, int overLimit,
+    const unsigned char* chunk, unsigned char* sig, size_t* sigLen)
+{
+    int err;
+    int i;
+    EVP_MD_CTX* mdctx = NULL;
+    EVP_PKEY_CTX* ctx = NULL;
+    EVP_SIGNATURE* alg = NULL;
+
+    if (useMsgApi) {
+        ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, k, NULL);
+        alg = EVP_SIGNATURE_fetch(wpLibCtx, "ML-DSA-44", NULL);
+        err = (ctx == NULL) || (alg == NULL) ||
+            (EVP_PKEY_sign_message_init(ctx, alg, NULL) != 1);
+    }
+    else {
+        mdctx = EVP_MD_CTX_new();
+        err = (mdctx == NULL) || (EVP_DigestSignInit_ex(mdctx, NULL, NULL,
+            wpLibCtx, NULL, k, NULL) != 1);
+    }
+    for (i = 0; (err == 0) && (i < MLDSA_LIMIT_CHUNKS); i++) {
+        err = (useMsgApi ?
+            EVP_PKEY_sign_message_update(ctx, chunk, MLDSA_LIMIT_CHUNK_SZ) :
+            EVP_DigestSignUpdate(mdctx, chunk, MLDSA_LIMIT_CHUNK_SZ)) != 1;
+    }
+    if ((err == 0) && overLimit) {
+        err = (useMsgApi ? EVP_PKEY_sign_message_update(ctx, chunk, 1) :
+            EVP_DigestSignUpdate(mdctx, chunk, 1)) == 1;
+        ERR_clear_error();
+    }
+    if ((err == 0) && !overLimit) {
+        err = (useMsgApi ? EVP_PKEY_sign_message_final(ctx, sig, sigLen) :
+            EVP_DigestSignFinal(mdctx, sig, sigLen)) != 1;
+    }
+
+    EVP_SIGNATURE_free(alg);
+    EVP_PKEY_CTX_free(ctx);
+    EVP_MD_CTX_free(mdctx);
+    return err;
+}
+
+/* Verifying has no limit: one more byte is taken and is a bad signature. */
+static int mldsa_verify_limit(EVP_PKEY* k, int overLimit,
+    const unsigned char* chunk, const unsigned char* sig, size_t sigLen)
+{
+    int err;
+    int i;
+    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
+
+    err = (mdctx == NULL) || (EVP_DigestVerifyInit_ex(mdctx, NULL, NULL,
+        wpLibCtx, NULL, k, NULL) != 1);
+    for (i = 0; (err == 0) && (i < MLDSA_LIMIT_CHUNKS); i++) {
+        err = EVP_DigestVerifyUpdate(mdctx, chunk, MLDSA_LIMIT_CHUNK_SZ) != 1;
+    }
+    if ((err == 0) && overLimit) {
+        err = EVP_DigestVerifyUpdate(mdctx, chunk, 1) != 1;
+    }
+    if (err == 0) {
+        err = (EVP_DigestVerifyFinal(mdctx, sig, sigLen) == 1) == overLimit;
+        ERR_clear_error();
+    }
+
+    EVP_MD_CTX_free(mdctx);
+    return err;
+}
+
+/* FIPS v7 signs the whole message, which is buffered up to 64 MiB. */
+int test_mldsa_sign_limit(void* data)
+{
+    int err;
+    int api;
+    EVP_PKEY* k = NULL;
+    unsigned char* chunk = NULL;
+    unsigned char sig[ML_DSA_LEVEL2_SIG_SIZE];
+    size_t sigLen;
+
+    (void)data;
+    err = mldsa_keygen("ML-DSA-44", &k);
+    if (err == 0) {
+        chunk = (unsigned char*)OPENSSL_malloc(MLDSA_LIMIT_CHUNK_SZ);
+        err = (chunk == NULL);
+    }
+    if (err == 0) {
+        memset(chunk, 0x5a, MLDSA_LIMIT_CHUNK_SZ);
+    }
+    for (api = 0; (err == 0) && (api < 2); api++) {
+        PRINT_MSG("Sign 64 MiB with %s", api ? "EVP_PKEY_sign_message" :
+            "EVP_DigestSign");
+        sigLen = sizeof(sig);
+        err = mldsa_sign_limit(k, api, 0, chunk, sig, &sigLen);
+        if (err == 0) {
+            err = mldsa_verify_limit(k, 0, chunk, sig, sigLen);
+        }
+        if (err == 0) {
+            err = mldsa_verify_limit(k, 1, chunk, sig, sigLen);
+        }
+        if (err == 0) {
+            PRINT_MSG("One byte more is refused");
+            err = mldsa_sign_limit(k, api, 1, chunk, sig, &sigLen);
+        }
+    }
+
+    OPENSSL_free(chunk);
+    EVP_PKEY_free(k);
+    return err;
+}
+#endif
+
 /* FIPS 204 permits an empty message: sign and verify zero-length input. */
 int test_mldsa_empty_message(void* data)
 {
@@ -1526,11 +1639,18 @@ int test_mldsa_cross_provider_raw(void* data)
 #define WP_MLDSA_CONC_ITERS     30
 #define WP_MLDSA_CONC_SIG_SZ    4096    /* > ML-DSA-65 signature */
 
-/* Sign/verify API paths cycled by each worker (see wp_mldsa_conc_once). */
+/* Sign/verify API paths cycled by each worker (see wp_mldsa_conc_once). A FIPS
+ * v7 module refuses 3 and 4, and then every other use of the shared key. */
 static const int wp_mldsa_conc_modes[] = {
-    0, 1, 3,
+    0, 1,
 #ifdef WP_HAVE_SHA512
-    2, 4                                /* HashML-DSA needs SHA-512 */
+    2,                                  /* HashML-DSA needs SHA-512 */
+#endif
+#ifndef WC_HAVE_FIPS_INDICATOR
+    3,
+#ifdef WP_HAVE_SHA512
+    4
+#endif
 #endif
 };
 #define WP_MLDSA_CONC_MODES \

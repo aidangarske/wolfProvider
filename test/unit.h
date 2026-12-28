@@ -813,6 +813,7 @@ int test_mldsa_digest_sign_prehash(void *data);
 int test_mldsa_pubonly_sign_fails(void *data);
 int test_mldsa_import_mismatched_pubpriv(void *data);
 int test_mldsa_empty_message(void *data);
+int test_mldsa_sign_limit(void *data);
 int test_mldsa_reinit_null_key(void *data);
 int test_mldsa_encode_decode(void *data);
 int test_mldsa_x509_sign_verify(void *data);

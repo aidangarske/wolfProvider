@@ -707,6 +707,14 @@ static int wp_mldsa_mu_ensure(wp_MlDsaSigCtx* ctx)
     return ok;
 }
 
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+/* FIPS v7 approves signing a message, but not a mu made outside the module. */
+static int wp_mldsa_stream_sign_final(wp_MlDsaSigCtx* ctx, unsigned char* sig,
+    size_t* sigLen, size_t sigSize)
+{
+    return wp_mldsa_sign(ctx, sig, sigLen, sigSize, ctx->mdBuf, ctx->mdLen);
+}
+#else
 /* Finalize the streamed mu and produce a pure ML-DSA signature without ever
  * buffering the message. */
 static int wp_mldsa_stream_sign_final(wp_MlDsaSigCtx* ctx, unsigned char* sig,
@@ -772,6 +780,7 @@ static int wp_mldsa_stream_sign_final(wp_MlDsaSigCtx* ctx, unsigned char* sig,
     }
     return ok;
 }
+#endif
 
 /* Finalize the streamed mu and verify a pure ML-DSA signature. */
 static int wp_mldsa_stream_verify_final(wp_MlDsaSigCtx* ctx,
@@ -976,8 +985,9 @@ static int wp_mldsa_verify_prehash(wp_MlDsaSigCtx* ctx,
 /**
  * Digest-sign init. With no digest name ML-DSA is pure: the message is
  * streamed into the FIPS 204 mu via SHAKE-256 (no buffering) and signed at
- * _final. With a digest name the pre-hash (HashML-DSA) path streams the
- * message into a digest object instead.
+ * _final. FIPS v7 needs the whole message, so there it is buffered instead, up
+ * to WP_MLDSA_BUF_MAX. With a digest name the pre-hash (HashML-DSA) path
+ * streams the message into a digest object.
  *
  * @param [in, out] ctx     Signature context.
  * @param [in]      mdName  Message digest name, or NULL/empty for pure ML-DSA.
@@ -1067,6 +1077,37 @@ static int wp_mldsa_digest_signverify_update(wp_MlDsaSigCtx* ctx,
                 (word32)dataLen) != 0)) {
             ok = 0;
         }
+    }
+    WOLFPROV_LEAVE(WP_LOG_COMP_PQC, __FILE__ ":" WOLFPROV_STRINGIZE(__LINE__), ok);
+    return ok;
+}
+
+/**
+ * Add message data to a digest-style sign.
+ *
+ * On FIPS v7 a pure ML-DSA message is buffered and fails over 64 MiB.
+ *
+ * @param [in, out] ctx      Signature context.
+ * @param [in]      data     Data to append.
+ * @param [in]      dataLen  Length of data.
+ * @return  1 on success, 0 on failure.
+ */
+static int wp_mldsa_digest_sign_update(wp_MlDsaSigCtx* ctx,
+    const unsigned char* data, size_t dataLen)
+{
+    int ok;
+    int keepMsg = 0;
+
+    WOLFPROV_ENTER(WP_LOG_COMP_PQC, "wp_mldsa_digest_sign_update");
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    keepMsg = (ctx != NULL) && (ctx->mldsa != NULL) &&
+        (ctx->hashType == WC_HASH_TYPE_NONE);
+#endif
+    if (keepMsg) {
+        ok = wp_mldsa_buf_append(ctx, data, dataLen);
+    }
+    else {
+        ok = wp_mldsa_digest_signverify_update(ctx, data, dataLen);
     }
     WOLFPROV_LEAVE(WP_LOG_COMP_PQC, __FILE__ ":" WOLFPROV_STRINGIZE(__LINE__), ok);
     return ok;
@@ -1399,7 +1440,7 @@ const OSSL_DISPATCH wp_mldsa_signature_functions[] = {
     { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_INIT,
         (DFUNC)wp_mldsa_digest_sign_init                      },
     { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_UPDATE,
-        (DFUNC)wp_mldsa_digest_signverify_update              },
+        (DFUNC)wp_mldsa_digest_sign_update                    },
     { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_FINAL,
         (DFUNC)wp_mldsa_digest_sign_final                     },
     { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_INIT,
@@ -1411,7 +1452,7 @@ const OSSL_DISPATCH wp_mldsa_signature_functions[] = {
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT,
         (DFUNC)wp_mldsa_message_init                          },
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_UPDATE,
-        (DFUNC)wp_mldsa_digest_signverify_update              },
+        (DFUNC)wp_mldsa_digest_sign_update                    },
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL,
         (DFUNC)wp_mldsa_sign_message_final                    },
     { OSSL_FUNC_SIGNATURE_VERIFY_MESSAGE_INIT,
