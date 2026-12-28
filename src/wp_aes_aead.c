@@ -1211,14 +1211,14 @@ static int wp_aesgcm_close_iv(wp_AeadCtx* ctx)
 
         rc = wc_AesGcmEncrypt_ex(&ctx->aes, NULL, NULL, 0, iv,
             (word32)ctx->ivLen, tag, (word32)sizeof(tag), NULL, 0);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             ctx->ivGen = 0;
             ctx->ivModOpen = 0;
             ctx->authErr = 1;
         }
 #endif
         OPENSSL_cleanse(tag, sizeof(tag));
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
                 "Finish abandoned GCM IV", rc);
             ok = 0;
@@ -1242,12 +1242,12 @@ static int wp_aesgcm_init_iv(wp_AeadCtx* ctx)
         if (ok) {
             rc = wc_AesGcmEncryptInit_ex(&ctx->aes, NULL, 0, ctx->iv,
                 (word32)ctx->ivLen);
-            ctx->ivModOpen = (rc == 0);
+            ctx->ivModOpen = WP_RC_OK(rc);
         }
     } else {
         rc = wc_AesGcmInit(&ctx->aes, NULL, 0, ctx->iv, (word32)ctx->ivLen);
     }
-    if (rc != 0) {
+    if (!WP_RC_OK(rc)) {
         WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
             "wc_AesGcmEncryptInit_ex/wc_AesGcmInit", rc);
         ok = 0;
@@ -1407,7 +1407,7 @@ static int wp_aesgcm_tls_iv_set_fixed(wp_AeadCtx* ctx, unsigned char* iv,
             if (ok) {
                 rc = wc_AesGcmSetIV(&ctx->aes, (word32)ctx->ivLen, iv,
                     (word32)len, wp_provctx_get_rng(ctx->provCtx));
-                if (rc != 0) {
+                if (!WP_RC_OK(rc)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmSetIV", rc);
                     ok = 0;
                 }
@@ -1500,7 +1500,7 @@ static int wp_aesgcm_einit(wp_AeadCtx* ctx, const unsigned char *key,
         }
         if ((ivLen == 0) && (key != NULL)) {
             rc = wc_AesGcmSetKey(aes, key, (word32)keyLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmSetKey", rc);
                 ok = 0;
             }
@@ -1510,7 +1510,7 @@ static int wp_aesgcm_einit(wp_AeadCtx* ctx, const unsigned char *key,
         }
         else if (key != NULL) {
             rc = wc_AesGcmEncryptInit(aes, key, (word32)keyLen, iv, (word32)ivLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncryptInit", rc);
                 ok = 0;
             }
@@ -1522,7 +1522,7 @@ static int wp_aesgcm_einit(wp_AeadCtx* ctx, const unsigned char *key,
 #else
     if (ok && (key != NULL)) {
         int rc = wc_AesGcmSetKey(aes, key, (word32)keyLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmSetKey", rc);
             ok = 0;
         }
@@ -1610,7 +1610,7 @@ static int wp_aesgcm_dinit(wp_AeadCtx *ctx, const unsigned char *key,
 #ifdef WOLFSSL_AESGCM_STREAM
     if (ok && key != NULL) {
         int rc = wc_AesGcmDecryptInit(aes, key, (word32)keyLen, iv, (word32)ivLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmDecryptInit", rc);
             ok = 0;
         }
@@ -1626,7 +1626,7 @@ static int wp_aesgcm_dinit(wp_AeadCtx *ctx, const unsigned char *key,
 #else
     if (ok && (key != NULL)) {
         int rc = wc_AesGcmSetKey(aes, key, (word32)keyLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmSetKey", rc);
             ok = 0;
         }
@@ -1744,7 +1744,7 @@ static int wp_aesgcm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
             rc = wc_AesGcmEncrypt_ex(&ctx->aes, out, in, (word32)len, ctx->iv,
                     (word32)ctx->ivLen, out + len, EVP_GCM_TLS_TAG_LEN,
                     ctx->buf, EVP_AEAD_TLS1_AAD_LEN);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt_ex", rc);
                 ok = 0;
             } else {
@@ -1756,7 +1756,7 @@ static int wp_aesgcm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
             rc = wc_AesGcmEncrypt(&ctx->aes, out, in, (word32)len, ctx->iv,
                     (word32)ctx->ivLen, out + len, EVP_GCM_TLS_TAG_LEN,
                     ctx->buf, EVP_AEAD_TLS1_AAD_LEN);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt", rc);
                 ok = 0;
             }
@@ -1768,7 +1768,7 @@ static int wp_aesgcm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
             rc = wc_AesGcmDecrypt(&ctx->aes, out, in, (word32)len, ctx->iv,
                     (word32)ctx->ivLen, in + len, EVP_GCM_TLS_TAG_LEN, ctx->buf,
                     EVP_AEAD_TLS1_AAD_LEN);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmDecrypt", rc);
                 OPENSSL_cleanse(out, len);
                 ok = 0;
@@ -1861,7 +1861,7 @@ static int wp_aesgcm_stream_update(wp_AeadCtx *ctx, unsigned char *out,
         else {
             rc = wc_AesGcmDecryptUpdate(&ctx->aes, out, in, (word32)inLen, aad, (word32)aadLen);
         }
-        if (rc == 0) {
+        if (WP_RC_OK(rc)) {
             if (out != NULL) {
                 oLen = inLen;
             }
@@ -1922,7 +1922,7 @@ static int wp_aesgcm_stream_final(wp_AeadCtx *ctx, unsigned char *out,
     }
     if ((!done) && ok && (ctx->ivState == IV_STATE_BUFFERED)) {
         rc = wc_AesGcmInit(aes, NULL, 0, ctx->iv, (word32)ctx->ivLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmInit", rc);
             ok = 0;
         }
@@ -1937,14 +1937,14 @@ static int wp_aesgcm_stream_final(wp_AeadCtx *ctx, unsigned char *out,
 
         if (ctx->enc) {
             rc = wc_AesGcmEncryptFinal(aes, ctx->buf, sizeof(ctx->buf));
-            if (rc == 0) {
+            if (WP_RC_OK(rc)) {
                 ctx->ivModOpen = 0;
             }
         }
         else {
             rc = wc_AesGcmDecryptFinal(aes, ctx->buf, (word32)ctx->tagLen);
         }
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncryptFinal/wc_AesGcmDecryptFinal", rc);
             ok = 0;
         }
@@ -2003,7 +2003,7 @@ static int wp_aesgcm_single_update(wp_AeadCtx *ctx, unsigned char *out,
         if (!ctx->ivMod) {
             XMEMCPY(ctx->origIv, ctx->iv, ctx->ivLen);
             rc = wc_AesGcmSetExtIV(&ctx->aes, ctx->origIv, (word32)ctx->ivLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
                     "wc_AesGcmSetExtIV", rc);
                 ok = 0;
@@ -2018,14 +2018,14 @@ static int wp_aesgcm_single_update(wp_AeadCtx *ctx, unsigned char *out,
             ctx->aad, (word32)ctx->aadLen);
         if (ctx->ivMod) {
             ctx->ivModOpen = 0;
-            if (rc == 0) {
+            if (WP_RC_OK(rc)) {
                 XMEMCPY(ctx->iv, ctx->origIv, ctx->ivLen);
             }
             else {
                 ctx->ivGen = 0;
             }
         }
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt_ex", rc);
             ok = 0;
         }
@@ -2036,7 +2036,7 @@ static int wp_aesgcm_single_update(wp_AeadCtx *ctx, unsigned char *out,
             (in != NULL) ? in : &empty, (word32)inLen, ctx->origIv,
             (word32)ctx->ivLen, ctx->buf, (word32)ctx->tagLen,
             ctx->aad, (word32)ctx->aadLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmDecrypt", rc);
             ok = 0;
         }
@@ -2111,7 +2111,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
         }
         if (ok) {
             rc = wc_AesGcmSetExtIV(&ctx->aes, iv, (word32)ctx->ivLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
                     "wc_AesGcmSetExtIV", rc);
                 ok = 0;
@@ -2129,7 +2129,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
                 rc = wc_AesGcmEncrypt_ex(&ctx->aes, tmp, ctx->in,
                     (word32)ctx->inLen, iv, (word32)ctx->ivLen, ctx->buf,
                     (word32)ctx->tagLen, ctx->aad, (word32)ctx->aadLen);
-                if (rc != 0) {
+                if (!WP_RC_OK(rc)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt_ex", rc);
                     ok = 0;
                 }
@@ -2148,7 +2148,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
                 if (rc == AES_GCM_AUTH_E) {
                     ctx->authErr = 1;
                 }
-                if (rc != 0) {
+                if (!WP_RC_OK(rc)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmDecrypt", rc);
                     ok = 0;
                 }
@@ -2162,7 +2162,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
                 rc = wc_AesGcmEncrypt_ex(&ctx->aes, tmp, ctx->in,
                     (word32)ctx->inLen, iv, (word32)ctx->ivLen, (byte*)tmpTag,
                     (word32)ctx->tagLen, ctx->aad, (word32)ctx->aadLen);
-                if (rc != 0) {
+                if (!WP_RC_OK(rc)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt_ex", rc);
                     ok = 0;
                 }
@@ -2508,7 +2508,7 @@ static int wp_aesccm_init(wp_AeadCtx* ctx, const unsigned char *key,
     }
     if (ok && (key != NULL)) {
         rc = wc_AesCcmSetKey(&ctx->aes, key, (word32)keyLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmSetKey", rc);
             ok = 0;
         }
@@ -2638,7 +2638,7 @@ static int wp_aesccm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
 
         if (ctx->enc) {
             rc = wc_AesCcmSetNonce(&ctx->aes, ctx->iv, (word32)ctx->ivLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmSetNonce", rc);
                 ok = 0;
             }
@@ -2646,7 +2646,7 @@ static int wp_aesccm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
                 rc = wc_AesCcmEncrypt_ex(&ctx->aes, out, in, (word32)len,
                     ctx->iv, (word32)ctx->ivLen, out + len, (word32)ctx->tagLen,
                     ctx->buf, (word32)ctx->tlsAadLen);
-                if (rc != 0) {
+                if (!WP_RC_OK(rc)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmEncrypt_ex", rc);
                     ok = 0;
                 }
@@ -2656,7 +2656,7 @@ static int wp_aesccm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
             rc = wc_AesCcmDecrypt(&ctx->aes, out, in, (word32)len, ctx->iv,
                 (word32)ctx->ivLen, in + len, (word32)ctx->tagLen, ctx->buf,
                 (word32)ctx->tlsAadLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmDecrypt", rc);
                 ok = 0;
             }
@@ -2718,7 +2718,7 @@ static int wp_aesccm_encdec(wp_AeadCtx *ctx, unsigned char *out,
     if (ok && ctx->enc) {
         if (!ctx->ivSet) {
             rc = wc_AesCcmSetNonce(&ctx->aes, ctx->iv, (word32)ctx->ivLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmSetNonce", rc);
                 ok = 0;
             }
@@ -2729,7 +2729,7 @@ static int wp_aesccm_encdec(wp_AeadCtx *ctx, unsigned char *out,
             rc = wc_AesCcmEncrypt_ex(&ctx->aes, out, in, (word32)inLen,
                 ctx->iv, (word32)ctx->ivLen, ctx->buf, (word32)ctx->tagLen,
                 ctx->aad, (word32)ctx->aadLen);
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmEncrypt_ex", rc);
                 ok = 0;
             }
@@ -2742,7 +2742,7 @@ static int wp_aesccm_encdec(wp_AeadCtx *ctx, unsigned char *out,
         if (rc == AES_CCM_AUTH_E) {
             ctx->authErr = 1;
         }
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesCcmDecrypt", rc);
             ok = 0;
         }

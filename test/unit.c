@@ -209,10 +209,10 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_fips_legacy_algorithms, NULL),
     TEST_DECL(test_fips_legacy_kdfs, NULL),
     TEST_DECL(test_fips_legacy_key_decrypt, NULL),
+#endif
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
     TEST_DECL(test_fips_v7_services, NULL),
     TEST_DECL(test_fips_v7_not_approved, NULL),
-#endif
 #endif
     TEST_DECL(test_logging, &debug),
     TEST_DECL(test_ct_masks, NULL),

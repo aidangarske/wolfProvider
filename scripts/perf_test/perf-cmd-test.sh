@@ -75,8 +75,8 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 OUTDIR="perf_outputs"
 mkdir -p "$OUTDIR"
 IN="$OUTDIR/input.bin"
-# pkeyutl -sign does raw (unhashed) RSA signing, capped well under the modulus
-# size, so it needs a digest-sized input, not the bulk IN blob.
+# pkeyutl -sign takes the digest itself, so it needs a digest-sized input, not
+# the bulk IN blob.
 SIGIN="$OUTDIR/sign_input.bin"
 
 # Commands measured, in display order, and the gate each is checked against:
@@ -102,7 +102,7 @@ exec_cmd() {
         enc-aes)     "$OPENSSL_BIN" enc -aes-256-cbc -pbkdf2 -k testpass -in "$IN" -out "$OUTDIR/enc.bin" ;;
         genpkey-rsa) "$OPENSSL_BIN" genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUTDIR/rsa_tmp.pem" ;;
         genpkey-ec)  "$OPENSSL_BIN" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out "$OUTDIR/ec_tmp.pem" ;;
-        pkeyutl-rsa) "$OPENSSL_BIN" pkeyutl -sign -inkey "$OUTDIR/rsa.pem" -in "$SIGIN" -out "$OUTDIR/rsa_sig.bin" ;;
+        pkeyutl-rsa) "$OPENSSL_BIN" pkeyutl -sign -pkeyopt digest:sha256 -inkey "$OUTDIR/rsa.pem" -in "$SIGIN" -out "$OUTDIR/rsa_sig.bin" ;;
         dh-derive)   "$OPENSSL_BIN" pkeyutl -derive -inkey "$OUTDIR/dh1.pem" -peerkey "$OUTDIR/dh2_pub.pem" -out "$OUTDIR/dh_secret.bin" ;;
         *)           return 1 ;;
     esac

@@ -1,0 +1,180 @@
+#!/bin/bash
+#
+# Copyright (C) 2006-2026 wolfSSL Inc.
+#
+# This file is part of wolfProvider.
+#
+# wolfProvider is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# wolfProvider is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
+#
+# Build wolfProvider with WP_ALLOW_NON_FIPS off and on, test both builds and
+# compare what each one allows.
+
+SRC_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." &> /dev/null && pwd )"
+OPENSSL_DIR=${OPENSSL_INSTALL_DIR:-"${SRC_DIR}/openssl-install"}
+WOLFSSL_DIR=${WOLFSSL_INSTALL_DIR:-"${SRC_DIR}/wolfssl-install"}
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+JOBS=$(( (JOBS + 1) / 2 ))
+WORK_DIR=
+KEEP=0
+BUILD_ARGS=()
+
+usage() {
+    echo "Usage: $0 [options] [build-wolfprovider.sh options]"
+    echo "  --openssl=DIR   OpenSSL install to use (default: openssl-install)"
+    echo "  --wolfssl=DIR   wolfSSL FIPS v7 or FIPS Ready install to use"
+    echo "                  (default: wolfssl-install)"
+    echo "  --keep          Keep the two build directories"
+    echo "Other options go to build-wolfprovider.sh, which then builds OpenSSL"
+    echo "and wolfSSL first, for example:"
+    echo "  $0 --fips-bundle=DIR --fips-check=ready"
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --openssl=*) OPENSSL_DIR="${arg#*=}" ;;
+        --wolfssl=*) WOLFSSL_DIR="${arg#*=}" ;;
+        --keep)      KEEP=1 ;;
+        --help|-h)   usage; exit 0 ;;
+        *)           BUILD_ARGS+=("$arg") ;;
+    esac
+done
+
+if [ ${#BUILD_ARGS[@]} -gt 0 ]; then
+    # 3DES also enables MD5, so the flag has both to turn back on.
+    WOLFSSL_EXTRA_CONFIG_OPTS="${WOLFSSL_EXTRA_CONFIG_OPTS:---enable-des3}" \
+        "${SRC_DIR}/scripts/build-wolfprovider.sh" "${BUILD_ARGS[@]}" || exit 1
+fi
+
+fips_major=$(printf '%s\n' '#include <wolfssl/options.h>' \
+    '#include <wolfssl/wolfcrypt/settings.h>' \
+    'fips_major HAVE_FIPS_VERSION' |
+    ${CC:-cc} -I"${WOLFSSL_DIR}/include" -E -P - 2>/dev/null |
+    awk '$1 == "fips_major" { print $2 }')
+if ! [ "$fips_major" -ge 7 ] 2>/dev/null; then
+    echo "ERROR: ${WOLFSSL_DIR} is not a wolfSSL FIPS v7 or FIPS Ready install"
+    exit 1
+fi
+
+WORK_DIR=$(mktemp -d) || exit 1
+cleanup() {
+    if [ "$KEEP" = 1 ]; then
+        echo "Builds and logs: ${WORK_DIR}"
+    else
+        rm -rf "${WORK_DIR}"
+    fi
+}
+trap cleanup EXIT
+
+# Each build gets its own copy of the source, so both can run at once.
+build_and_test() {
+    local dir="${WORK_DIR}/$1"
+    local lib_path
+
+    mkdir -p "$dir" || return 1
+    (cd "$SRC_DIR" && tar -cf - --exclude='./.git' --exclude='./*-install' \
+        --exclude='./*-source' --exclude='./config.status' --exclude='*.o' \
+        --exclude='*.lo' --exclude='*.la' --exclude='.libs' --exclude='.deps' \
+        --exclude='*.log' --exclude='*.trs' .) | tar -xf - -C "$dir" || return 1
+    cd "$dir" || return 1
+    lib_path="${OPENSSL_DIR}/lib64:${OPENSSL_DIR}/lib:${WOLFSSL_DIR}/lib"
+    export LD_LIBRARY_PATH="${lib_path}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export DYLD_LIBRARY_PATH="$lib_path"
+    { ./autogen.sh &&
+      ./configure --with-openssl="$OPENSSL_DIR" --with-wolfssl="$WOLFSSL_DIR" \
+          CFLAGS="-g -O2 $2" &&
+      make -j"$JOBS"; } > build.log 2>&1 || return 2
+    make check > check.log 2>&1 || return 3
+}
+
+echo "wolfSSL: ${WOLFSSL_DIR} (FIPS v${fips_major})"
+echo "Building and testing with WP_ALLOW_NON_FIPS off and on"
+(build_and_test off "") &
+off_pid=$!
+(build_and_test on "-DWP_ALLOW_NON_FIPS") &
+on_pid=$!
+wait $off_pid; off_rc=$?
+wait $on_pid; on_rc=$?
+
+failed=0
+for flag in off on; do
+    rc=$off_rc
+    [ $flag = on ] && rc=$on_rc
+    log="${WORK_DIR}/${flag}/test/unit.log"
+    if [ $rc -eq 1 ] || [ $rc -eq 2 ]; then
+        echo "FAIL: the build with the flag $flag failed"
+        tail -20 "${WORK_DIR}/${flag}/build.log" 2>/dev/null
+        failed=1
+    else
+        echo "Unit tests, flag $flag:" \
+            "$(grep -a -c '^#### SUCCESS' "$log") passed," \
+            "$(grep -a -c '^#### FAILED' "$log") failed"
+        grep -a '^#### FAILED' "$log"
+        [ $rc -eq 0 ] || failed=1
+    fi
+done
+
+# "flag" rows are refused with the flag off and work with it on. "approved"
+# rows always work. "module" rows are refused with the flag off, and wolfCrypt
+# decides with it on.
+awk -F': ' '
+    !/^FIPS policy: / { next }
+    { row = $2 ": " $3 }
+    FNR == NR { off[row] = $4; next }
+    { on[row] = $4; if (!(row in seen)) { seen[row] = 1; rows[++n] = row } }
+    END {
+        for (row in off) {
+            if (!(row in seen)) { rows[++n] = row }
+        }
+        printf "\n%-52s %-9s %-9s %s\n", "Use", "Flag off", "Flag on", "Result"
+        for (i = 1; i <= n; i++) {
+            row = rows[i]
+            split(row, part, ": ")
+            a = (row in off) ? off[row] : "missing"
+            b = (row in on) ? on[row] : "missing"
+            if (part[1] == "approved") {
+                good = (a == "works") && (b == "works")
+            }
+            else if (part[1] == "flag") {
+                good = (a != "works") && (b != "refused")
+            }
+            else {
+                good = (a == "refused")
+            }
+            note = good ? "pass" : "FAIL"
+            if (good && (part[1] == "module") && (b == "refused")) {
+                note = "pass (wolfCrypt refuses it)"
+            }
+            if (good && (a == "missing")) {
+                note = "pass (tested with the flag on only)"
+            }
+            if (good && (b == "missing")) {
+                note = "pass (not in this wolfSSL build)"
+            }
+            printf "%-52s %-9s %-9s %s\n", substr(row, length(part[1]) + 3), \
+                a, b, note
+            bad += !good
+        }
+        printf "\n%d uses compared, %d wrong\n", n, bad
+        exit (n == 0) || (bad > 0)
+    }' "${WORK_DIR}/off/test/unit.log" "${WORK_DIR}/on/test/unit.log" ||
+    failed=1
+
+if [ $failed -eq 0 ]; then
+    echo "PASS: WP_ALLOW_NON_FIPS off refuses, on allows"
+else
+    KEEP=1
+    echo "FAIL"
+fi
+exit $failed

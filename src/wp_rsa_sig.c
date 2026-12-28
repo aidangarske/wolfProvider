@@ -1331,7 +1331,14 @@ static int wp_rsa_verify_pss(wp_RsaSigCtx* ctx, const unsigned char* sig,
                 ctx->hashType,
 #endif
             wp_rsa_get_key(ctx->rsa), EVP_PKEY_OP_VERIFY);
-
+    }
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    if (ok && (saltLen > wc_HashGetDigestSize(ctx->hash.type)) &&
+            (!wp_fips_service_ok("RSA-PSS verification with this salt"))) {
+        ok = 0;
+    }
+#endif
+    if (ok) {
         if (wp_lock(wp_rsa_get_mutex(ctx->rsa)) != 1) {
             ok = 0;
         }

@@ -324,7 +324,7 @@ static int wp_kdf_hkdf_derive(wp_HkdfCtx* ctx, unsigned char* key,
                 rc = wc_HKDF_Extract(ctx->mdType, ctx->salt,
                     (word32)ctx->saltSz, ctx->key, (word32)ctx->keySz, key);
                 PRIVATE_KEY_LOCK();
-                if (rc != 0) {
+                if (!WP_RC_OK(rc)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_HKDF_Extract", rc);
                     ok = 0;
                 }
@@ -336,7 +336,7 @@ static int wp_kdf_hkdf_derive(wp_HkdfCtx* ctx, unsigned char* key,
             rc = wc_HKDF_Expand(ctx->mdType, ctx->key, (word32)ctx->keySz,
                 ctx->info, (word32)ctx->infoSz, key, (word32)keyLen);
             PRIVATE_KEY_LOCK();
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_HKDF_Expand", rc);
                 ok = 0;
             }
@@ -349,7 +349,7 @@ static int wp_kdf_hkdf_derive(wp_HkdfCtx* ctx, unsigned char* key,
                 (word32)ctx->saltSz, ctx->info, (word32)ctx->infoSz, key,
                 (word32)keyLen);
             PRIVATE_KEY_LOCK();
-            if (rc != 0) {
+            if (!WP_RC_OK(rc)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_HKDF", rc);
                 ok = 0;
             }
@@ -682,7 +682,7 @@ static int wp_tls13_hkdf_expand(wp_HkdfCtx* ctx, unsigned char* inKey,
         data, (word32)dataLen,
         ctx->mdType);
     PRIVATE_KEY_LOCK();
-    if (rc != 0) {
+    if (!WP_RC_OK(rc)) {
         WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
             "wc_Tls13_HKDF_Expand_Label", rc);
         ok = 0;
@@ -737,7 +737,7 @@ static int wp_tls13_hkdf_extract(wp_HkdfCtx* ctx, unsigned char* key,
         saltLen = ctx->mdLen;
         /* Calculate the digest of an empty string. */
         rc = wc_Hash(ctx->mdType, zeros, 0, secret, (word32)ctx->mdLen);
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_Hash", rc);
             ok = 0;
         }
@@ -759,7 +759,7 @@ static int wp_tls13_hkdf_extract(wp_HkdfCtx* ctx, unsigned char* key,
                 (word32)inKeyLen, ctx->mdType);
         }
         PRIVATE_KEY_LOCK();
-        if (rc != 0) {
+        if (!WP_RC_OK(rc)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
                 "wc_Tls13_HKDF_Extract", rc);
             ok = 0;
