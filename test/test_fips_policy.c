@@ -24,6 +24,7 @@
 #include <openssl/pem.h>
 #include <openssl/pkcs12.h>
 #include <openssl/proverr.h>
+#include <openssl/tls1.h>
 
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
 
@@ -1030,12 +1031,6 @@ int test_fips_v7_services(void* data)
 /* What the module or wolfProvider does with a use. */
 #define TEST_V7_REFUSED     0
 #define TEST_V7_APPROVED    1
-/* Refused by the module, which queues no reason. FIPS Ready allows these. */
-#ifdef WC_HAVE_FIPS_INDICATOR
-    #define TEST_V7_MODULE  2
-#else
-    #define TEST_V7_MODULE  TEST_V7_APPROVED
-#endif
 
 static int test_fips_v7_use(const char* name, int done, int expected)
 {
@@ -1131,7 +1126,8 @@ static int test_fips_v7_iv_lens(void)
 }
 #endif
 
-#if defined(WP_HAVE_RSA) || defined(WP_HAVE_ECDSA) || defined(WP_HAVE_ED448)
+#if defined(WP_HAVE_RSA) || defined(WP_HAVE_ED448) || \
+    (defined(WP_HAVE_ECDSA) && defined(WP_HAVE_EC_P256))
 /* Verify an OpenSSL signature with wolfProvider, then sign with it. */
 static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
     const char* mgf1, int verify, int sign)
@@ -1146,10 +1142,16 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
     int op, ok, err = 0;
 
     for (op = OSSL_SIGN; op <= WP_SIGN; op++) {
+        if ((op == WP_VERIFY) && err) {
+            continue;
+        }
         ctx = EVP_MD_CTX_new();
         pctx = NULL;
         ERR_clear_error();
-        if (op == WP_VERIFY) {
+        if (ctx == NULL) {
+            ok = 0;
+        }
+        else if (op == WP_VERIFY) {
             ok = EVP_DigestVerifyInit_ex(ctx, &pctx, md, wpLibCtx, NULL, key,
                 NULL) == 1;
         }
@@ -1184,21 +1186,50 @@ static int test_fips_v7_sig(EVP_PKEY* key, const char* md, int pad,
 #endif
 
 #ifdef WP_HAVE_RSA
+static int test_fips_v7_rsa_reference(EVP_PKEY* key, int pad,
+    const unsigned char* in, size_t inLen, unsigned char* enc, size_t encLen)
+{
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(osslLibCtx, key, NULL);
+    int ok = (EVP_PKEY_encrypt_init(ctx) == 1) &&
+        (EVP_PKEY_CTX_set_rsa_padding(ctx, pad) == 1) &&
+        (EVP_PKEY_encrypt(ctx, enc, &encLen, in, inLen) == 1);
+
+    EVP_PKEY_CTX_free(ctx);
+
+    return ok;
+}
+
 static int test_fips_v7_rsa_crypt(EVP_PKEY* key, int bits)
 {
+    /* RSASVE below uses the ciphertext of the last one. */
     static const int pads[] = {
-        RSA_PKCS1_PADDING, RSA_PKCS1_OAEP_PADDING, RSA_NO_PADDING
+        RSA_PKCS1_PADDING, RSA_PKCS1_OAEP_PADDING, RSA_PKCS1_WITH_TLS_PADDING,
+        RSA_NO_PADDING
     };
-    unsigned char in[512], out[512];
+    unsigned char in[512], out[512], enc[512];
     unsigned char secret[512];
-    size_t i, outLen, secretLen, sz = ((size_t)bits + 7) / 8;
+    size_t i, inLen, outLen, secretLen, sz = ((size_t)bits + 7) / 8;
+    unsigned int tlsVersion = TLS1_2_VERSION;
+    OSSL_PARAM params[2];
     EVP_PKEY_CTX* ctx;
     int dir, done, err = 0;
 
-    /* A leading zero keeps the input below the modulus. */
+    params[0] = OSSL_PARAM_construct_uint(
+        OSSL_ASYM_CIPHER_PARAM_TLS_CLIENT_VERSION, &tlsVersion);
+    params[1] = OSSL_PARAM_construct_end();
+    /* The TLS version starts a premaster secret and is below the modulus. */
     memset(in, 0x5a, sizeof(in));
-    in[0] = 0;
+    in[0] = TLS1_2_VERSION_MAJOR;
+    in[1] = TLS1_2_VERSION_MINOR;
     for (i = 0; i < sizeof(pads) / sizeof(pads[0]); i++) {
+        inLen = (pads[i] == RSA_NO_PADDING) ? sz : 48;
+        if (!test_fips_v7_rsa_reference(key,
+                (pads[i] == RSA_PKCS1_WITH_TLS_PADDING) ? RSA_PKCS1_PADDING :
+                pads[i], in, inLen, enc, sizeof(enc))) {
+            PRINT_ERR_MSG("OpenSSL failed to encrypt with a %d-bit RSA key",
+                bits);
+            return 1;
+        }
         for (dir = 0; dir < 2; dir++) {
             ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
             outLen = sizeof(out);
@@ -1208,13 +1239,19 @@ static int test_fips_v7_rsa_crypt(EVP_PKEY* key, int bits)
             if (dir == 0) {
                 done = (EVP_PKEY_encrypt_init(ctx) == 1) &&
                     (EVP_PKEY_CTX_set_rsa_padding(ctx, pads[i]) == 1) &&
-                    (EVP_PKEY_encrypt(ctx, out, &outLen, in,
-                        (pads[i] == RSA_NO_PADDING) ? sz : 16) == 1);
+                    (EVP_PKEY_encrypt(ctx, out, &outLen, in, inLen) == 1);
             }
             else {
                 done = (EVP_PKEY_decrypt_init(ctx) == 1) &&
                     (EVP_PKEY_CTX_set_rsa_padding(ctx, pads[i]) == 1) &&
-                    (EVP_PKEY_decrypt(ctx, out, &outLen, in, sz) == 1);
+                    ((pads[i] != RSA_PKCS1_WITH_TLS_PADDING) ||
+                     (EVP_PKEY_CTX_set_params(ctx, params) == 1)) &&
+                    (EVP_PKEY_decrypt(ctx, out, &outLen, enc, sz) == 1);
+                if (done && ((outLen != inLen) ||
+                        (memcmp(out, in, inLen) != 0))) {
+                    PRINT_ERR_MSG("RSA-%d decrypted to other data", bits);
+                    err = 1;
+                }
             }
             err |= test_fips_v7_use("RSA encryption or decryption", done,
                 ((dir == 1) && (pads[i] == RSA_NO_PADDING) && ((bits == 3072) ||
@@ -1236,7 +1273,7 @@ static int test_fips_v7_rsa_crypt(EVP_PKEY* key, int bits)
         else {
             done = (EVP_PKEY_decapsulate_init(ctx, NULL) == 1) &&
                 (EVP_PKEY_CTX_set_kem_op(ctx, "RSASVE") == 1) &&
-                (EVP_PKEY_decapsulate(ctx, secret, &secretLen, in, sz) == 1);
+                (EVP_PKEY_decapsulate(ctx, secret, &secretLen, enc, sz) == 1);
         }
         err |= test_fips_v7_use("RSASVE", done, TEST_V7_REFUSED);
         EVP_PKEY_CTX_free(ctx);
@@ -1251,8 +1288,16 @@ static int test_fips_v7_rsa_sigs(EVP_PKEY* key)
         const char* md;
         int expected;
     } rows[] = {
-        { "SHA2-224", TEST_V7_APPROVED }, { "SHA2-256", TEST_V7_APPROVED },
-        { "SHA2-384", TEST_V7_APPROVED }, { "SHA2-512", TEST_V7_APPROVED },
+        { "SHA2-256", TEST_V7_APPROVED },
+#ifdef WP_HAVE_SHA224
+        { "SHA2-224", TEST_V7_APPROVED },
+#endif
+#ifdef WP_HAVE_SHA384
+        { "SHA2-384", TEST_V7_APPROVED },
+#endif
+#ifdef WP_HAVE_SHA512
+        { "SHA2-512", TEST_V7_APPROVED },
+#endif
 #ifdef WP_HAVE_SHA512_224
         { "SHA2-512/224", TEST_V7_REFUSED },
 #endif
@@ -1272,8 +1317,10 @@ static int test_fips_v7_rsa_sigs(EVP_PKEY* key)
         err |= test_fips_v7_sig(key, rows[i].md, RSA_PKCS1_PSS_PADDING, NULL,
             rows[i].expected, rows[i].expected);
     }
+#ifdef WP_HAVE_SHA512
     err |= test_fips_v7_sig(key, "SHA2-256", RSA_PKCS1_PSS_PADDING, "SHA2-512",
-        TEST_V7_REFUSED, TEST_V7_MODULE);
+        TEST_V7_REFUSED, TEST_V7_REFUSED);
+#endif
 
     return err;
 }
@@ -1290,9 +1337,11 @@ static int test_fips_v7_rsa_raw(EVP_PKEY* key)
         { "SHA2-256 DigestInfo", { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60,
           0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04,
           0x20 }, 51, TEST_V7_APPROVED },
+#ifdef WP_HAVE_SHA512
         { "SHA2-512 DigestInfo", { 0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60,
           0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04,
           0x40 }, 83, TEST_V7_APPROVED },
+#endif
         { "SHA3-256 DigestInfo", { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60,
           0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08, 0x05, 0x00, 0x04,
           0x20 }, 51, TEST_V7_REFUSED },
@@ -1316,9 +1365,10 @@ static int test_fips_v7_rsa_raw(EVP_PKEY* key)
                 (EVP_PKEY_sign(ctx, sig, &sigLen, tbs, rows[i].len) != 1)) {
             PRINT_ERR_MSG("OpenSSL failed to sign: %s", rows[i].name);
             err = 1;
+            sigLen = 0;
         }
         EVP_PKEY_CTX_free(ctx);
-        for (op = 0; op < 3; op++) {
+        for (op = 0; op < ((sigLen > 0) ? 3 : 1); op++) {
             ctx = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
             outLen = sizeof(out);
             ERR_clear_error();
@@ -1343,10 +1393,10 @@ static int test_fips_v7_rsa_raw(EVP_PKEY* key)
     return err;
 }
 
-/* A decoded 3070-bit key only records 384 bytes, so its bits are counted. */
+/* A decoded key only records its size in bytes, so its bits are counted. */
 static int test_fips_v7_rsa(void)
 {
-    static const size_t bits[] = { 2048, 3070, 3072, 4096 };
+    static const size_t bits[] = { 1024, 2047, 2048, 3070, 3072, 4096 };
     EVP_PKEY* key;
     EVP_PKEY* wpKey;
     unsigned char* der;
@@ -1357,6 +1407,17 @@ static int test_fips_v7_rsa(void)
     for (i = 0; i < sizeof(bits) / sizeof(bits[0]); i++) {
         der = NULL;
         wpKey = NULL;
+        expected = ((bits[i] >= 2048) && ((bits[i] % 1024) == 0)) ?
+            TEST_V7_APPROVED : TEST_V7_REFUSED;
+        /* Generating 4096 bits takes too long here. */
+        if (bits[i] < 4096) {
+            ERR_clear_error();
+            PRINT_MSG("Generate a %zu-bit RSA key", bits[i]);
+            key = EVP_PKEY_Q_keygen(wpLibCtx, NULL, "RSA", bits[i]);
+            err |= test_fips_v7_use("RSA key generation", key != NULL,
+                expected);
+            EVP_PKEY_free(key);
+        }
         key = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "RSA", bits[i]);
         derLen = (key != NULL) ? i2d_PrivateKey(key, &der) : 0;
         if (derLen > 0) {
@@ -1369,7 +1430,6 @@ static int test_fips_v7_rsa(void)
             err = 1;
         }
         else {
-            expected = (bits[i] != 3070) ? TEST_V7_APPROVED : TEST_V7_REFUSED;
             err |= test_fips_v7_sig(wpKey, "SHA2-256", RSA_PKCS1_PADDING, NULL,
                 expected, expected);
             err |= test_fips_v7_rsa_crypt(wpKey, (int)bits[i]);
@@ -1380,7 +1440,7 @@ static int test_fips_v7_rsa(void)
         }
         EVP_PKEY_free(wpKey);
         EVP_PKEY_free(key);
-        OPENSSL_free(der);
+        OPENSSL_clear_free(der, (derLen > 0) ? (size_t)derLen : 0);
     }
 
     return err;
@@ -1471,11 +1531,18 @@ static int test_fips_v7_kdf_digests(void)
     } rows[] = {
 #ifdef WP_HAVE_HKDF
         { "TLS13-KDF", "SHA2-256", 32, TEST_V7_APPROVED },
+    #ifdef WP_HAVE_SHA384
         { "TLS13-KDF", "SHA2-384", 48, TEST_V7_APPROVED },
+    #endif
+    #ifdef WP_HAVE_SHA512
         { "TLS13-KDF", "SHA2-512", 64, TEST_V7_REFUSED },
+    #endif
 #endif
 #ifdef WP_HAVE_PBE
+        { "PBKDF2", "SHA2-256", 32, TEST_V7_APPROVED },
+    #ifdef WP_HAVE_SHA512
         { "PBKDF2", "SHA2-512", 32, TEST_V7_APPROVED },
+    #endif
     #ifdef WP_HAVE_SHA512_224
         { "PBKDF2", "SHA2-512/224", 32, TEST_V7_REFUSED },
     #endif

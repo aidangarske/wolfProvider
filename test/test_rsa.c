@@ -2455,7 +2455,8 @@ int test_rsa_pkey_invalid_key_size(void *data) {
             &rsaSigLen, 0, NULL, NULL) == 0;
     }
 
-#if defined(HAVE_FIPS) || defined(HAVE_FIPS_VERSION)
+#if (defined(HAVE_FIPS) || defined(HAVE_FIPS_VERSION)) && \
+    !defined(TEST_FIPS_V7_REFUSED)
     if (err == 0) {
         PRINT_MSG("Check that signing with OpenSSL and verifying with "
             "wolfProvider using a 1024-bit key works.");
@@ -4646,7 +4647,14 @@ int test_rsa_sha512_256_dupctx(void *data)
 
 #define WP_CONC_THREADS     4
 #define WP_CONC_ITERS       30
-#define WP_CONC_RSA_SZ      256
+/* FIPS v7 approves raw decryption with 3072-bit keys, not 2048. */
+#ifdef TEST_FIPS_V7_REFUSED
+    #define WP_CONC_RSA_SZ  384
+    #define WP_CONC_ENC_CTX osslLibCtx
+#else
+    #define WP_CONC_RSA_SZ  256
+    #define WP_CONC_ENC_CTX wpLibCtx
+#endif
 
 /* Per-thread state; pkey is deliberately shared by every worker. */
 typedef struct {
@@ -4735,9 +4743,7 @@ static void* test_rsa_conc_worker(void *arg)
     unsigned char tbs[TEST_RSA_RAW_TBS_SZ];
     unsigned char msg[32];
     unsigned char sig[WP_CONC_RSA_SZ];
-#ifndef TEST_FIPS_V7_REFUSED
     unsigned char ct[WP_CONC_RSA_SZ];
-#endif
     unsigned char nopad[WP_CONC_RSA_SZ];
     size_t sigLen;
     int err = 0;
@@ -4827,16 +4833,14 @@ static void* test_rsa_conc_worker(void *arg)
                 sigLen, RSA_NO_PADDING, NULL, NULL);
         }
 #endif
-#ifndef TEST_FIPS_V7_REFUSED
         if (err == 0) {
-            err = test_pkey_enc(a->pkey, wpLibCtx, nopad, sizeof(nopad), ct,
-                sizeof(ct), RSA_NO_PADDING, NULL, NULL);
+            err = test_pkey_enc(a->pkey, WP_CONC_ENC_CTX, nopad, sizeof(nopad),
+                ct, sizeof(ct), RSA_NO_PADDING, NULL, NULL);
         }
         if (err == 0) {
             err = test_pkey_dec(a->pkey, wpLibCtx, nopad, sizeof(nopad), ct,
                 sizeof(ct), RSA_NO_PADDING, NULL, NULL);
         }
-#endif /* !TEST_FIPS_V7_REFUSED */
     }
 
     a->err = err;
@@ -4850,7 +4854,9 @@ int test_rsa_concurrent_ops(void *data)
     int i;
     int created = 0;
     EVP_PKEY *pkey = NULL;
+#ifndef TEST_FIPS_V7_REFUSED
     const unsigned char *p = rsa_key_der_2048;
+#endif
     WP_CONC_ARG args[WP_CONC_THREADS];
     pthread_t threads[WP_CONC_THREADS];
     unsigned char warm[TEST_RSA_RAW_TBS_SZ];
@@ -4860,7 +4866,12 @@ int test_rsa_concurrent_ops(void *data)
     (void)data;
 
     PRINT_MSG("Load one RSA key to be shared by every thread");
+#ifdef TEST_FIPS_V7_REFUSED
+    pkey = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "RSA",
+        (size_t)WP_CONC_RSA_SZ * 8);
+#else
     pkey = d2i_PrivateKey(EVP_PKEY_RSA, NULL, &p, sizeof(rsa_key_der_2048));
+#endif
     err = pkey == NULL;
 
     if (err == 0) {

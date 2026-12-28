@@ -761,6 +761,43 @@ static int wp_rsa_sign_pkcs1(wp_RsaSigCtx* ctx, unsigned char* sig,
     return ok;
 }
 
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+/**
+ * Check that the PSS parameters are ones FIPS v7 approves.
+ *
+ * @param [in] ctx  RSA signature context object.
+ * @return  1 when approved.
+ * @return  0 when not approved.
+ */
+static int wp_rsa_pss_params_ok(wp_RsaSigCtx* ctx)
+{
+    int ok = 1;
+    int mgf = WC_MGF1NONE;
+
+    switch ((int)ctx->hash.type) {
+        case WC_HASH_TYPE_SHA224:
+            mgf = WC_MGF1SHA224;
+            break;
+        case WC_HASH_TYPE_SHA256:
+            mgf = WC_MGF1SHA256;
+            break;
+        case WC_HASH_TYPE_SHA384:
+            mgf = WC_MGF1SHA384;
+            break;
+        case WC_HASH_TYPE_SHA512:
+            mgf = WC_MGF1SHA512;
+            break;
+        default:
+            break;
+    }
+    if (ctx->mgf != mgf) {
+        ok = wp_fips_service_ok("RSA-PSS with a different MGF1 digest");
+    }
+
+    return ok;
+}
+#endif
+
 /**
  * Sign the data using RSA PS5 padding.
  *
@@ -792,6 +829,11 @@ static int wp_rsa_sign_pss(wp_RsaSigCtx* ctx, unsigned char* sig,
         if ((!WP_FITS_WORD32(tbsLen)) || (!WP_FITS_WORD32(sigSize))) {
             ok = 0;
         }
+    #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+        if (ok && (!wp_rsa_pss_params_ok(ctx))) {
+            ok = 0;
+        }
+    #endif
         if (ok && (wp_lock(wp_rsa_get_mutex(ctx->rsa)) != 1)) {
             ok = 0;
         }
@@ -1264,10 +1306,7 @@ static int wp_rsa_verify_pss(wp_RsaSigCtx* ctx, const unsigned char* sig,
         ok = wp_rsa_setup_md(ctx, WP_RSA_DEFAULT_MD, NULL, EVP_PKEY_OP_VERIFY);
     }
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
-    /* The FIPS v7 module only checks this when signing. */
-    if (ok && (ctx->mgf != wp_name_to_wc_mgf(ctx->libCtx, ctx->mdName,
-            ctx->propQuery)) &&
-            (!wp_fips_service_ok("RSA-PSS with a different MGF1 digest"))) {
+    if (ok && (!wp_rsa_pss_params_ok(ctx))) {
         ok = 0;
     }
 #endif

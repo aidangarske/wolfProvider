@@ -424,11 +424,26 @@ static int wp_rsa_check_key_size_int(int keySize, int allow1024)
     return ok;
 }
 
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+/**
+ * Check that FIPS v7 approves the RSA key size.
+ *
+ * @param [in] bits  Size of the modulus in bits.
+ * @return  1 when approved or non-approved use is allowed.
+ * @return  0 when refused.
+ */
+static int wp_rsa_fips_v7_size_ok(int bits)
+{
+    return (bits == 2048) || (bits == 3072) || (bits == 4096) ||
+        wp_fips_service_ok("RSA with this key size");
+}
+#endif
+
 /**
  * Check the RSA key size is valid.
  *
- * The FIPS v7 module refuses sizes under 2048 bits itself. It takes every even
- * size over that, but only approves 3072 and 4096.
+ * The FIPS v7 module takes every even size of at least 2048 bits, but only
+ * approves 2048, 3072 and 4096.
  *
  * @param [in] rsa        RSA key object.
  * @param [in] allow1024  Whether to allow 1024-bit RSA keys.
@@ -438,15 +453,10 @@ static int wp_rsa_check_key_size_int(int keySize, int allow1024)
 int wp_rsa_check_key_size(wp_Rsa* rsa, int allow1024)
 {
     int ok = wp_rsa_check_key_size_int(rsa->bits, allow1024);
-
 #if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
-    if (ok) {
-        /* A decoded key only records its size in whole bytes. */
-        int bits = mp_count_bits(&rsa->key.n);
-
-        if ((bits > 2048) && (bits != 3072) && (bits != 4096)) {
-            ok = wp_fips_service_ok("RSA with this key size");
-        }
+    /* A decoded key only records its size in whole bytes. */
+    if (!wp_rsa_fips_v7_size_ok(mp_count_bits(&rsa->key.n))) {
+        ok = 0;
     }
 #endif
 
@@ -462,7 +472,14 @@ int wp_rsa_check_key_size(wp_Rsa* rsa, int allow1024)
  */
 static int wp_rsagen_check_key_size(wp_RsaGenCtx* rsagen)
 {
-    return wp_rsa_check_key_size_int((int)rsagen->bits, 0);
+    int ok = wp_rsa_check_key_size_int((int)rsagen->bits, 0);
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    if (!wp_rsa_fips_v7_size_ok((int)rsagen->bits)) {
+        ok = 0;
+    }
+#endif
+
+    return ok;
 }
 
 /**
