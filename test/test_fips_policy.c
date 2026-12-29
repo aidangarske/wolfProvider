@@ -1809,6 +1809,51 @@ static int test_fips_v7_rsa(void)
 #endif
 
 #if defined(WP_HAVE_ECDSA) && defined(WP_HAVE_EC_P256)
+#ifdef WC_FIPS_186_5_PLUS
+/* No hash is named, so only the length shows that the digest is too short. */
+static int test_fips_v7_ecdsa_bare(EVP_PKEY* key)
+{
+    static const struct {
+        size_t len;
+        int verify;
+        int sign;
+    } rows[] = {
+        { 20, TEST_V7_REFUSED, TEST_V7_MODULE },
+        { 27, TEST_V7_REFUSED, TEST_V7_MODULE },
+        { 28, TEST_V7_APPROVED, TEST_V7_APPROVED }
+    };
+    unsigned char digest[28], sig[80];
+    size_t i, sigLen;
+    EVP_PKEY_CTX *ossl, *wp;
+    int err = 0;
+
+    test_fips_v7_fill(digest, sizeof(digest));
+    ossl = EVP_PKEY_CTX_new_from_pkey(osslLibCtx, key, NULL);
+    wp = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
+    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        sigLen = sizeof(sig);
+        if ((EVP_PKEY_sign_init(ossl) != 1) || (EVP_PKEY_sign(ossl, sig,
+                &sigLen, digest, rows[i].len) != 1)) {
+            PRINT_ERR_MSG("OpenSSL failed to sign %zu bytes", rows[i].len);
+            err = 1;
+        }
+        ERR_clear_error();
+        err |= test_fips_v7_use((EVP_PKEY_verify_init(wp) == 1) &&
+            (EVP_PKEY_verify(wp, sig, sigLen, digest, rows[i].len) == 1),
+            rows[i].verify, "ECDSA verify, %zu-byte digest", rows[i].len);
+        sigLen = sizeof(sig);
+        ERR_clear_error();
+        err |= test_fips_v7_use((EVP_PKEY_sign_init(wp) == 1) &&
+            (EVP_PKEY_sign(wp, sig, &sigLen, digest, rows[i].len) == 1),
+            rows[i].sign, "ECDSA sign, %zu-byte digest", rows[i].len);
+    }
+
+    EVP_PKEY_CTX_free(wp);
+    EVP_PKEY_CTX_free(ossl);
+    return err;
+}
+#endif
+
 static int test_fips_v7_ecdsa(void)
 {
     EVP_PKEY* key = EVP_PKEY_Q_keygen(osslLibCtx, NULL, "EC", "P-256");
@@ -1832,6 +1877,9 @@ static int test_fips_v7_ecdsa(void)
 #ifdef WP_HAVE_SHA1
         err |= test_fips_v7_sig(key, "SHA1", 0, NULL, TEST_V7_REFUSED,
             TEST_V7_MODULE);
+#endif
+#ifdef WC_FIPS_186_5_PLUS
+        err |= test_fips_v7_ecdsa_bare(key);
 #endif
     }
 

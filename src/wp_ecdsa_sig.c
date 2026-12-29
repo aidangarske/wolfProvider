@@ -285,6 +285,7 @@ static int wp_ecdsa_sign(wp_EcdsaSigCtx *ctx, unsigned char *sig,
         }
         else if ((hashType == WC_HASH_TYPE_NONE) &&
                  (tbsLen < WC_MIN_DIGEST_SIZE_FOR_SIGN)) {
+            (void)wp_fips_service_ok("ECDSA with a digest this short");
             ok = 0;
         }
         else if ((ok = wp_ecc_check_usage(ctx->ecc))) {
@@ -385,6 +386,13 @@ static int wp_ecdsa_verify(wp_EcdsaSigCtx *ctx, const unsigned char *sig,
         }
         else if ((hashType == WC_HASH_TYPE_NONE) &&
                  (tbsLen < WC_MIN_DIGEST_SIZE_FOR_VERIFY)) {
+            (void)wp_fips_service_ok("ECDSA with a digest this short");
+            ok = 0;
+        }
+        /* The module verifies digests that are too short for it to sign. */
+        else if ((hashType == WC_HASH_TYPE_NONE) &&
+                 (tbsLen < WC_MIN_DIGEST_SIZE_FOR_SIGN) &&
+                 (!wp_fips_service_ok("ECDSA with a digest this short"))) {
             ok = 0;
         }
         else if ((!WP_FITS_WORD32(sigLen)) || (!WP_FITS_WORD32(tbsLen))) {
