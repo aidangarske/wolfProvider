@@ -404,7 +404,8 @@ int test_fips_v7_rejections(void* data)
             err = 1;
         }
         if ((res != 1) && (!test_fips_v7_not_supported())) {
-            PRINT_ERR_MSG("No reason was given for refusing %s", rows[i].name);
+            PRINT_ERR_MSG("No wolfProvider reason for refusing %s",
+                rows[i].name);
             err = 1;
         }
         ERR_clear_error();
@@ -440,7 +441,7 @@ int test_fips_v7_pbkdf2_iterations(void* data)
         err = 1;
     }
     if ((res != 1) && (!test_fips_v7_not_supported())) {
-        PRINT_ERR_MSG("No reason was given for refusing 999 iterations");
+        PRINT_ERR_MSG("No wolfProvider reason for refusing 999 iterations");
         err = 1;
     }
     ERR_clear_error();
@@ -969,8 +970,9 @@ static int test_fips_v7_reason(void)
 
     while ((code = ERR_get_error_all(NULL, NULL, NULL, &data, &flags)) != 0) {
         int why = ERR_GET_REASON(code);
-        int module = (ERR_GET_LIB(code) == ERR_LIB_PROV) &&
-            (flags & ERR_TXT_STRING) && (strncmp(data, "wolfCrypt", 9) == 0);
+        int text = (ERR_GET_LIB(code) == ERR_LIB_PROV) &&
+            (flags & ERR_TXT_STRING);
+        int module = text && (strncmp(data, "wolfCrypt", 9) == 0);
 
         found = TEST_V7_NO_REASON;
         if (module) {
@@ -980,7 +982,9 @@ static int test_fips_v7_reason(void)
         }
         else if ((ERR_GET_LIB(code) == ERR_LIB_PROV) &&
                 (why == PROV_R_NOT_SUPPORTED)) {
-            found = TEST_V7_WOLFPROV;
+            /* A refusal by policy names FIPS. */
+            found = (text && (strstr(data, "FIPS") != NULL)) ?
+                TEST_V7_WOLFPROV : TEST_V7_BROKEN;
         }
         else if (why == ERR_R_UNSUPPORTED) {
             found = TEST_V7_NOT_OFFERED;
@@ -1813,39 +1817,43 @@ static int test_fips_v7_rsa(void)
 /* No hash is named, so only the length shows that the digest is too short. */
 static int test_fips_v7_ecdsa_bare(EVP_PKEY* key)
 {
-    static const struct {
-        size_t len;
-        int verify;
-        int sign;
-    } rows[] = {
-        { 20, TEST_V7_REFUSED, TEST_V7_MODULE },
-        { 27, TEST_V7_REFUSED, TEST_V7_MODULE },
-        { 28, TEST_V7_APPROVED, TEST_V7_APPROVED }
+    static const size_t lens[] = {
+        WC_MIN_DIGEST_SIZE_FOR_VERIFY - 1, WC_MIN_DIGEST_SIZE_FOR_VERIFY,
+        WC_MIN_DIGEST_SIZE_FOR_SIGN - 1, WC_MIN_DIGEST_SIZE_FOR_SIGN
     };
-    unsigned char digest[28], sig[80];
+    unsigned char digest[WC_MAX_DIGEST_SIZE], sig[80];
     size_t i, sigLen;
     EVP_PKEY_CTX *ossl, *wp;
-    int err = 0;
+    int verify, sign, err = 0;
 
     test_fips_v7_fill(digest, sizeof(digest));
     ossl = EVP_PKEY_CTX_new_from_pkey(osslLibCtx, key, NULL);
-    wp = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, NULL);
-    for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    wp = EVP_PKEY_CTX_new_from_pkey(wpLibCtx, key, "provider=wolfprov");
+    for (i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+        verify = sign = TEST_V7_APPROVED;
+        if (lens[i] < (size_t)WC_MIN_DIGEST_SIZE_FOR_SIGN) {
+            sign = TEST_V7_MODULE;
+            verify = TEST_V7_REFUSED;
+        }
+        if (lens[i] < (size_t)WC_MIN_DIGEST_SIZE_FOR_VERIFY) {
+            verify = TEST_V7_MODULE;
+        }
         sigLen = sizeof(sig);
         if ((EVP_PKEY_sign_init(ossl) != 1) || (EVP_PKEY_sign(ossl, sig,
-                &sigLen, digest, rows[i].len) != 1)) {
-            PRINT_ERR_MSG("OpenSSL failed to sign %zu bytes", rows[i].len);
+                &sigLen, digest, lens[i]) != 1)) {
+            PRINT_ERR_MSG("OpenSSL failed to sign %zu bytes", lens[i]);
             err = 1;
+            continue;
         }
         ERR_clear_error();
         err |= test_fips_v7_use((EVP_PKEY_verify_init(wp) == 1) &&
-            (EVP_PKEY_verify(wp, sig, sigLen, digest, rows[i].len) == 1),
-            rows[i].verify, "ECDSA verify, %zu-byte digest", rows[i].len);
+            (EVP_PKEY_verify(wp, sig, sigLen, digest, lens[i]) == 1),
+            verify, "ECDSA verify, %zu-byte digest", lens[i]);
         sigLen = sizeof(sig);
         ERR_clear_error();
         err |= test_fips_v7_use((EVP_PKEY_sign_init(wp) == 1) &&
-            (EVP_PKEY_sign(wp, sig, &sigLen, digest, rows[i].len) == 1),
-            rows[i].sign, "ECDSA sign, %zu-byte digest", rows[i].len);
+            (EVP_PKEY_sign(wp, sig, &sigLen, digest, lens[i]) == 1),
+            sign, "ECDSA sign, %zu-byte digest", lens[i]);
     }
 
     EVP_PKEY_CTX_free(wp);
@@ -2314,6 +2322,77 @@ static int test_fips_v7_derive(OSSL_LIB_CTX* libCtx, EVP_PKEY* key,
 
 #ifdef WP_HAVE_AESGCM
 /* A fixed IV field with a counter is for TLS 1.2 records only. */
+/* A new key starts a new IV sequence. OpenSSL decrypts the record. */
+static int test_fips_v7_gcm_rekey(EVP_CIPHER_CTX* ctx, unsigned char* fixed)
+{
+    unsigned char key[32], rec[48], aad[EVP_AEAD_TLS1_AAD_LEN] = { 0 };
+    unsigned char zero[48] = { 0 };
+    const size_t dataLen = sizeof(rec) - EVP_GCM_TLS_EXPLICIT_IV_LEN -
+        EVP_GCM_TLS_TAG_LEN;
+    EVP_CIPHER* cipher = EVP_CIPHER_fetch(osslLibCtx, "AES-256-GCM", NULL);
+    EVP_CIPHER_CTX* dec = EVP_CIPHER_CTX_new();
+    int len = 0;
+    int ok;
+
+    memset(key, 0x3c, sizeof(key));
+    memset(rec, 0, sizeof(rec));
+    aad[8] = 23;
+    aad[9] = 3;
+    aad[10] = 3;
+    aad[12] = sizeof(rec) - EVP_GCM_TLS_TAG_LEN;
+    ok = (cipher != NULL) && (dec != NULL) &&
+        (EVP_EncryptInit_ex2(ctx, NULL, key, NULL, NULL) == 1) &&
+        (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IV_FIXED,
+            EVP_GCM_TLS_FIXED_IV_LEN, fixed) == 1) &&
+        (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_TLS1_AAD, sizeof(aad), aad) ==
+            EVP_GCM_TLS_TAG_LEN) &&
+        (EVP_CipherUpdate(ctx, rec, &len, rec, sizeof(rec)) == 1) &&
+        (len == (int)sizeof(rec));
+    aad[12] = sizeof(rec);
+    ok = ok &&
+        (memcmp(rec + EVP_GCM_TLS_EXPLICIT_IV_LEN, zero, dataLen) != 0) &&
+        (EVP_DecryptInit_ex2(dec, cipher, key, NULL, NULL) == 1) &&
+        (EVP_CIPHER_CTX_ctrl(dec, EVP_CTRL_GCM_SET_IV_FIXED,
+            EVP_GCM_TLS_FIXED_IV_LEN, fixed) == 1) &&
+        (EVP_CIPHER_CTX_ctrl(dec, EVP_CTRL_AEAD_TLS1_AAD, sizeof(aad), aad) ==
+            EVP_GCM_TLS_TAG_LEN) &&
+        (EVP_CipherUpdate(dec, rec, &len, rec, sizeof(rec)) == 1) &&
+        (len == (int)dataLen) &&
+        (memcmp(rec + EVP_GCM_TLS_EXPLICIT_IV_LEN, zero, dataLen) == 0);
+    if (!ok) {
+        PRINT_ERR_MSG("The TLS 1.2 record after a new key is wrong");
+    }
+
+    EVP_CIPHER_CTX_free(dec);
+    EVP_CIPHER_free(cipher);
+    return !ok;
+}
+
+#ifdef TEST_FIPS_V7_REFUSED
+/* Finalizing with no update has its own check. */
+static int test_fips_v7_gcm_final(EVP_CIPHER* cipher, unsigned char* key,
+    unsigned char* fixed)
+{
+    unsigned char out[16];
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    int len = 0;
+    int err = (ctx == NULL) ||
+        (EVP_EncryptInit_ex2(ctx, cipher, key, NULL, NULL) != 1) ||
+        (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IV_FIXED,
+            EVP_GCM_TLS_FIXED_IV_LEN, fixed) != 1);
+
+    ERR_clear_error();
+    if (err || (EVP_EncryptFinal_ex(ctx, out, &len) == 1) ||
+            (!test_fips_v7_not_supported())) {
+        PRINT_ERR_MSG("A TLS IV was not refused on finalizing");
+        err = 1;
+    }
+
+    EVP_CIPHER_CTX_free(ctx);
+    return err;
+}
+#endif
+
 static int test_fips_v7_gcm_fixed_iv(void)
 {
     unsigned char key[32], fixed[EVP_GCM_TLS_FIXED_IV_LEN], iv[12];
@@ -2356,6 +2435,9 @@ static int test_fips_v7_gcm_fixed_iv(void)
             err = 1;
         }
     }
+    if (!err) {
+        err = test_fips_v7_gcm_final(cipher, key, fixed);
+    }
 #endif
     if (!err) {
         ERR_clear_error();
@@ -2379,6 +2461,26 @@ static int test_fips_v7_gcm_fixed_iv(void)
         }
     }
 #endif
+    if (!err) {
+        err = test_fips_v7_gcm_rekey(ctx, fixed);
+    }
+    /* TLS 1.2 has a 12-byte IV with a 4-byte fixed field and no other. */
+    if (!err) {
+        err = (EVP_EncryptInit_ex2(ctx, cipher, NULL, NULL, NULL) != 1) ||
+            (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, 16, NULL) !=
+                1) ||
+            (EVP_EncryptInit_ex2(ctx, NULL, key, NULL, NULL) != 1);
+        if (err) {
+            PRINT_ERR_MSG("Failed to set up a 16-byte IV");
+        }
+    }
+    if (!err) {
+        ERR_clear_error();
+        err = test_fips_v7_use(EVP_CIPHER_CTX_ctrl(ctx,
+            EVP_CTRL_GCM_SET_IV_FIXED, 8, key) == 1, TEST_V7_MODULE,
+            "AES-256-GCM, 8-byte fixed IV field");
+    }
+    ERR_clear_error();
 
     EVP_CIPHER_CTX_free(ctx);
     EVP_CIPHER_free(cipher);
@@ -2586,6 +2688,17 @@ static int test_fips_v7_key_types(void)
             PRINT_ERR_MSG("Bad output from %s key exchange", rows[i].name);
             err = 1;
         }
+        if (rows[i].import && (wpKey != NULL)) {
+            /* One byte short: it fails and writes nothing past the buffer. */
+            memset(out, 0xAA, sizeof(out));
+            outLen = rows[i].secretLen - 1;
+            if (test_fips_v7_result(test_fips_v7_derive(wpLibCtx, wpKey, peer,
+                    out, &outLen), out, rows[i].secretLen - 1, sizeof(out)) !=
+                    FIPS_V7_REFUSED) {
+                PRINT_ERR_MSG("Bad %s secret in a short buffer", rows[i].name);
+                err = 1;
+            }
+        }
         snprintf(name, sizeof(name), "%s key exchange", rows[i].name);
         err |= test_fips_v7_report(done, reason, rows[i].expected, name);
 
@@ -2604,7 +2717,8 @@ static int test_fips_v7_key_types(void)
 static int test_fips_v7_tls_prf_derive(OSSL_LIB_CTX* libCtx,
     const OSSL_PARAM* params, unsigned char* out, size_t outLen)
 {
-    EVP_KDF* kdf = EVP_KDF_fetch(libCtx, "TLS1-PRF", NULL);
+    EVP_KDF* kdf = EVP_KDF_fetch(libCtx, "TLS1-PRF",
+        (libCtx == wpLibCtx) ? "provider=wolfprov" : NULL);
     EVP_KDF_CTX* ctx = EVP_KDF_CTX_new(kdf);
     int ok = (ctx != NULL) && (EVP_KDF_derive(ctx, out, outLen, params) == 1);
 
