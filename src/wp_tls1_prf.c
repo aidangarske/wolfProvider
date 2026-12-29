@@ -223,7 +223,7 @@ static int wp_kdf_tls1_prf_derive(wp_Tls1Prf_Ctx* ctx, unsigned char* key,
                 (word32)(ctx->secretSz), (byte*)"", 0, ctx->seed,
                 (word32)(ctx->seedSz), NULL, INVALID_DEVID);
             PRIVATE_KEY_LOCK();
-            if (rc != 0) {
+            if (!wp_fips_rc_ok(rc, "The TLS 1.0 PRF", key, keyLen)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_PRF_TLSv1", rc);
                 ok = 0;
             }
@@ -237,7 +237,8 @@ static int wp_kdf_tls1_prf_derive(wp_Tls1Prf_Ctx* ctx, unsigned char* key,
                                                         sha384_mac), NULL,
                 INVALID_DEVID);
             PRIVATE_KEY_LOCK();
-            if (rc != 0) {
+            if (!wp_fips_rc_ok(rc, "This use of the TLS 1.2 PRF", key,
+                    keyLen)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_PRF_TLS", rc);
                 ok = 0;
             }

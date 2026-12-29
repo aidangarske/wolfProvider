@@ -248,7 +248,9 @@ static int wp_x25519_derive(wp_EcxCtx* ctx, unsigned char* secret,
 
         rc = wc_curve25519_shared_secret(wp_ecx_get_key(ctx->key),
             wp_ecx_get_key(ctx->peer), secret, &len);
-        if (rc != 0) {
+        if (!wp_fips_rc_ok(rc, "X25519 key exchange", secret,
+                (secSize < CURVE25519_KEYSIZE) ? secSize :
+                CURVE25519_KEYSIZE)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_curve25519_shared_secret", rc);
             ok = 0;
         }
@@ -350,7 +352,9 @@ static int wp_x448_derive(wp_EcxCtx* ctx, unsigned char* secret,
 
         rc = wc_curve448_shared_secret(wp_ecx_get_key(ctx->key),
             wp_ecx_get_key(ctx->peer), secret, &len);
-        if (rc != 0) {
+        if (!wp_fips_rc_ok(rc, "X448 key exchange", secret,
+                (secSize < CURVE448_KEY_SIZE) ? secSize :
+                CURVE448_KEY_SIZE)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_curve448_shared_secret", rc);
             ok = 0;
         }

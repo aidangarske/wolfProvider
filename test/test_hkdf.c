@@ -19,6 +19,7 @@
  */
 
 #include "unit.h"
+#include <openssl/err.h>
 
 #ifdef WP_HAVE_HKDF
 
@@ -761,6 +762,62 @@ static int test_tls13_kdf_dup_calc(const char* mode, int extract)
     EVP_KDF_CTX_free(dupCtx);
     EVP_KDF_CTX_free(ctx);
     EVP_KDF_free(kdf);
+    return err;
+}
+
+/* Extract gives one digest, and any other output length is an error. */
+int test_tls13_kdf_extract_len(void *data)
+{
+    static const size_t lens[] = { 31, 32, 33 };
+    OSSL_LIB_CTX* libCtx[2];
+    EVP_KDF* kdf;
+    EVP_KDF_CTX* ctx;
+    unsigned char secret[32], out[2][34];
+    char mode[] = "EXTRACT_ONLY";
+    char digest[] = "SHA256";
+    OSSL_PARAM params[4];
+    size_t i;
+    int j, ret;
+    int err = 0;
+
+    (void)data;
+
+    libCtx[0] = osslLibCtx;
+    libCtx[1] = wpLibCtx;
+    memset(secret, 0x11, sizeof(secret));
+    params[0] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_MODE, mode, 0);
+    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, digest,
+        0);
+    params[2] = OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, secret,
+        sizeof(secret));
+    params[3] = OSSL_PARAM_construct_end();
+
+    for (j = 0; j < 2; j++) {
+        kdf = EVP_KDF_fetch(libCtx[j], "TLS13-KDF", NULL);
+        ctx = EVP_KDF_CTX_new(kdf);
+        for (i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+            memset(out[j], 0xAA, sizeof(out[j]));
+            ret = EVP_KDF_derive(ctx, out[j], lens[i], params);
+            if (((ret == 1) != (lens[i] == 32)) ||
+                    (out[j][lens[i]] != 0xAA)) {
+                PRINT_ERR_MSG("TLS 1.3 extract of %zu bytes: ret=%d", lens[i],
+                    ret);
+                err = 1;
+            }
+        }
+        memset(out[j], 0xAA, sizeof(out[j]));
+        if (EVP_KDF_derive(ctx, out[j], 32, params) != 1) {
+            err = 1;
+        }
+        EVP_KDF_CTX_free(ctx);
+        EVP_KDF_free(kdf);
+    }
+    if (memcmp(out[0], out[1], sizeof(out[0])) != 0) {
+        PRINT_ERR_MSG("TLS 1.3 extract gave a different key");
+        err = 1;
+    }
+    ERR_clear_error();
+
     return err;
 }
 #endif /* WP_HAVE_SHA256 */

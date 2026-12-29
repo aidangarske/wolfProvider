@@ -715,6 +715,7 @@ static int test_aes_tag_fixed(void *data, const char *cipher,
         err = test_aes_tag_dec(wcipher, key, iv, ivLen, aad, msg, sizeof(msg),
                                enc, tag, dec, 0, 0);
     }
+#ifndef TEST_FIPS_V7_REFUSED
     if (err == 0) {
         PRINT_MSG("Encrypt with wolfprovider");
         err = test_aes_tag_fixed_enc(wcipher, key, iv, ivFixedLen, ivLen, aad,
@@ -725,6 +726,7 @@ static int test_aes_tag_fixed(void *data, const char *cipher,
         err = test_aes_tag_dec(ocipher, key, iv, ivLen, aad, msg,
                                sizeof(msg), enc, tag, dec, 0, 0);
     }
+#endif
     if (err == 0) {
         PRINT_MSG("Encrypt with OpenSSL (multiple updates)");
         err = test_aes_tag_fixed_enc_multi(ocipher, key, iv, ivFixedLen, ivLen,
@@ -735,7 +737,7 @@ static int test_aes_tag_fixed(void *data, const char *cipher,
         err = test_aes_tag_dec_multi(wcipher, key, iv, ivLen, aad, msg, sizeof(msg),
                                enc, tag, dec);
     }
-#ifdef WOLFSSL_AESGCM_STREAM
+#if defined(WOLFSSL_AESGCM_STREAM) && !defined(TEST_FIPS_V7_REFUSED)
     /* Module-generated IV encryption needs streaming for multipart input. */
     if (err == 0) {
         PRINT_MSG("Encrypt with wolfprovider (multiple updates)");
@@ -1779,6 +1781,7 @@ static int test_aes_gcm_set_iv_inv(void *data, const char *cipher,
                                            dec);
     }
 
+#ifndef TEST_FIPS_V7_REFUSED
     /* Encrypt with wolfProvider using fixed IV, decrypt with wolfProvider
      * using OSSL_PARAM SET_IV_INV. */
     if (err == 0) {
@@ -1806,6 +1809,7 @@ static int test_aes_gcm_set_iv_inv(void *data, const char *cipher,
                                            aad, msg, sizeof(msg), enc, tag,
                                            dec);
     }
+#endif
 
     EVP_CIPHER_free(wcipher);
     EVP_CIPHER_free(ocipher);
@@ -3082,21 +3086,38 @@ static int aead_copy_module_iv(EVP_CIPHER *cipher, const unsigned char *key)
 {
     unsigned char fixedIv[4] = { 1, 2, 3, 4 };
     unsigned char generatedIv[12];
+#ifdef TEST_FIPS_V7_REFUSED
+    unsigned char iv[12];
+#endif
     EVP_CIPHER_CTX *base = aead_base(cipher, 1, 0, key);
     EVP_CIPHER_CTX *copy = EVP_CIPHER_CTX_new();
     int err = (base == NULL) || (copy == NULL) ||
         (EVP_CIPHER_CTX_ctrl(base, EVP_CTRL_GCM_SET_IV_FIXED, sizeof(fixedIv),
             fixedIv) != 1);
 
+#ifdef TEST_FIPS_V7_REFUSED
+    if (!err) {
+        err = EVP_CIPHER_CTX_get_updated_iv(base, iv, sizeof(iv)) != 1;
+    }
+#endif
     if (!err) {
         err = EVP_CIPHER_CTX_copy(copy, base) == 1;
         ERR_clear_error();
     }
+#ifndef TEST_FIPS_V7_REFUSED
     if (!err) {
         err = (EVP_CIPHER_CTX_ctrl(base, EVP_CTRL_GCM_IV_GEN,
             sizeof(generatedIv), generatedIv) != 1) ||
             (memcmp(generatedIv, fixedIv, sizeof(fixedIv)) != 0);
     }
+#else
+    /* A refused copy leaves the source IV alone. */
+    if (!err) {
+        err = (EVP_CIPHER_CTX_get_updated_iv(base, generatedIv,
+            sizeof(generatedIv)) != 1) ||
+            (memcmp(generatedIv, iv, sizeof(iv)) != 0);
+    }
+#endif
     EVP_CIPHER_CTX_free(copy);
     EVP_CIPHER_CTX_free(base);
     return err;

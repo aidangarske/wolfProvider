@@ -279,6 +279,7 @@ int wp_hash_copy(wc_HashAlg* src, wc_HashAlg* dst, enum wc_HashType hashType);
 #endif
 
 int wp_fips_service_ok(const char* name);
+int wp_fips_rc_ok(int rc, const char* name, unsigned char* out, size_t outLen);
 int wp_cipher_from_params(const OSSL_PARAM params[], int* cipher,
     const char** cipherName);
 

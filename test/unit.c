@@ -305,6 +305,9 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_hkdf, NULL),
     TEST_DECL(test_hkdf_dup, NULL),
 #endif
+#if defined(WP_HAVE_HKDF) && defined(WP_HAVE_SHA256)
+    TEST_DECL(test_tls13_kdf_extract_len, NULL),
+#endif
 #if defined(WP_HAVE_KBKDF) && \
     (!defined(HAVE_FIPS) || FIPS_VERSION_LT(7,0) || \
      defined(WP_ALLOW_NON_FIPS))
@@ -390,8 +393,10 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_aes128_gcm_fixed, NULL),
     TEST_DECL(test_aes128_gcm_tls, NULL),
     TEST_DECL(test_aes_gcm_tls_multi_record, NULL),
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_aes_gcm_iv_gen_multi, NULL),
     TEST_DECL(test_aes_gcm_iv_gen_reuse, NULL),
+#endif
     TEST_DECL(test_aes128_gcm_set_iv_inv, NULL),
     TEST_DECL(test_aes128_gcm_key_then_iv, NULL),
     TEST_DECL(test_aes_gcm_bad_tag, NULL),
@@ -407,7 +412,9 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_aes_gcm_stream_key_no_iv, NULL),
     TEST_DECL(test_aes_gcm_final_no_update_no_iv, NULL),
 #ifndef WOLFSSL_AESGCM_STREAM
+#ifndef TEST_FIPS_V7_REFUSED
     TEST_DECL(test_aes_gcm_iv_gen_single_update, NULL),
+#endif
     TEST_DECL(test_aes_gcm_single_update, NULL),
 #endif
 #endif

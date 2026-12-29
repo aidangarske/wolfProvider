@@ -248,6 +248,7 @@ int test_tls1_prf_dup(void *data);
 #ifdef WP_HAVE_HKDF
 int test_hkdf(void *data);
 int test_hkdf_dup(void *data);
+int test_tls13_kdf_extract_len(void *data);
 #endif
 
 #ifdef WP_HAVE_KBKDF

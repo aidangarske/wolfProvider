@@ -237,6 +237,7 @@ int wp_ecc_check_usage(wp_Ecc* ecc)
 
     if ((wolfProvider_GetFipsChecks() & WP_FIPS_CHECK_P192) &&
             (ecc->curveId == ECC_SECP192R1)) {
+        (void)wp_fips_service_ok("A private key operation with P-192");
         ret = 0;
     }
 
@@ -2108,7 +2109,8 @@ static wp_Ecc* wp_ecc_gen(wp_EccGenCtx *ctx, OSSL_CALLBACK *cb, void *cbArg)
                     &ecc->key, ecc->curveId);
             #endif
                 PRIVATE_KEY_LOCK();
-                if (rc != 0) {
+                if (!wp_fips_rc_ok(rc, "Key generation on this curve", NULL,
+                        0)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_ecc_make_key_ex/wc_ecc_make_key_ex2", rc);
                     ok = 0;
                 }

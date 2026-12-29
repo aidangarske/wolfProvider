@@ -2219,10 +2219,17 @@ int test_ecdsa_p256_pkey(void *data)
 int test_ecdsa_verify_undersized_hash(void *data)
 {
     /* Minimums vary with the hash set and FIPS level, e.g. 16 with MD5. */
+#ifdef TEST_FIPS_V7_REFUSED
+    static const size_t verifySizes[] = { 0,
+                                          WC_MIN_DIGEST_SIZE_FOR_SIGN - 1,
+                                          WC_MIN_DIGEST_SIZE_FOR_SIGN,
+                                          WC_MAX_DIGEST_SIZE };
+#else
     static const size_t verifySizes[] = { 0,
                                           WC_MIN_DIGEST_SIZE_FOR_VERIFY - 1,
                                           WC_MIN_DIGEST_SIZE_FOR_VERIFY,
                                           WC_MAX_DIGEST_SIZE };
+#endif
     static const size_t signSizes[]   = { 0,
                                           WC_MIN_DIGEST_SIZE_FOR_SIGN - 1,
                                           WC_MIN_DIGEST_SIZE_FOR_SIGN,

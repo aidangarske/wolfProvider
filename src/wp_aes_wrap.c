@@ -245,6 +245,9 @@ static int wp_aes_wrap_iv_ok(const unsigned char* iv, size_t ivLen)
             ok = 0;
         }
     }
+    if (!ok) {
+        ok = wp_fips_service_ok("AES key wrap with this check value");
+    }
 #else
     (void)iv;
     (void)ivLen;
