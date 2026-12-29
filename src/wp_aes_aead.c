@@ -92,6 +92,8 @@ typedef struct wp_AeadCtx {
     unsigned int ivMod:1;
     /** A wolfCrypt IV is reserved or held by an unfinished GCM stream. */
     unsigned int ivModOpen:1;
+    /** GCM IV is a fixed field and a counter that only TLS may use. */
+    unsigned int ivTls:1;
     /** Cache of authentication status. */
     unsigned int authErr:1;
     /** AAD set with call to update. */
@@ -175,8 +177,9 @@ static void *wp_aead_dupctx(wp_AeadCtx* src)
         ok = 0;
     }
 #ifdef WP_HAVE_AESGCM
-    /* The generated IV sequence is held inside the wolfCrypt AES state. */
-    if (ok && (src->mode == EVP_CIPH_GCM_MODE) && src->ivMod) {
+    /* Two contexts must not continue one generated IV sequence. */
+    if (ok && (src->mode == EVP_CIPH_GCM_MODE) &&
+            (src->ivMod || src->ivTls)) {
         ok = 0;
     }
 #endif
@@ -1231,6 +1234,17 @@ static int wp_aesgcm_close_iv(wp_AeadCtx* ctx)
     return ok;
 }
 
+/* Whether there is an IV that data outside a TLS record may use. */
+static int wp_aesgcm_iv_ok(const wp_AeadCtx* ctx)
+{
+    int ok = (ctx->ivState != IV_STATE_UNINITIALISED);
+
+    if (ok && ctx->ivTls) {
+        ok = wp_fips_service_ok("AES-GCM with a fixed IV field outside TLS");
+    }
+    return ok;
+}
+
 /* Set up the next IV: wolfCrypt's next counted IV when it generated the IV,
  * copied to ctx->iv, else the caller's IV in ctx->iv. Returns 1 on success. */
 static int wp_aesgcm_init_iv(wp_AeadCtx* ctx)
@@ -1293,7 +1307,11 @@ static int wp_aesgcm_get_rand_iv(wp_AeadCtx* ctx, unsigned char* out,
         (inc && (ctx->ivLen < EVP_GCM_TLS_EXPLICIT_IV_LEN))) {
         ok = 0;
     }
-    if (ok) {
+    if (ok && ctx->ivTls) {
+        /* Only the TLS record code asks without advancing the IV. */
+        ok = (!inc) || wp_aesgcm_iv_ok(ctx);
+    }
+    else if (ok) {
         ok = wp_aesgcm_init_iv(ctx);
     }
     if (ok) {
@@ -1361,6 +1379,60 @@ static int wp_aesgcm_set_rand_iv(wp_AeadCtx *ctx, unsigned char *in,
 }
 
 /**
+ * Start a sequence of IVs with a fixed field and a random first counter.
+ *
+ * @param [in, out] ctx    AEAD context object.
+ * @param [in]      fixed  Fixed part of IV/nonce.
+ * @param [in]      len    Length of fixed part.
+ * @param [in]      rng    Random number generator, locked by the caller.
+ * @return  1 on success.
+ * @return  0 on failure.
+ */
+static int wp_aesgcm_new_iv_sequence(wp_AeadCtx* ctx,
+    const unsigned char* fixed, size_t len, WC_RNG* rng)
+{
+    int ok = 1;
+    int rc;
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0) && !defined(WP_ALLOW_NON_FIPS)
+    unsigned char counter[EVP_GCM_TLS_EXPLICIT_IV_LEN];
+
+    /* v7 approves this layout only when TLS builds the IV itself. */
+    if (ctx->tlsEncRecords != 0) {
+        ok = wp_fips_service_ok("A second AES-GCM IV sequence for one key");
+    }
+    else if ((len != EVP_GCM_TLS_FIXED_IV_LEN) ||
+            (ctx->ivLen != len + sizeof(counter))) {
+        ok = wp_fips_service_ok("AES-GCM with an IV layout other than TLS 1.2");
+    }
+    else {
+        rc = wc_RNG_GenerateBlock(rng, counter, (word32)sizeof(counter));
+        if (!wp_fips_rc_ok(rc, "Random bytes for an AES-GCM IV", NULL, 0)) {
+            WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
+                "wc_RNG_GenerateBlock", rc);
+            ok = 0;
+        }
+    }
+    if (ok) {
+        XMEMCPY(ctx->iv, fixed, len);
+        XMEMCPY(ctx->iv + len, counter, sizeof(counter));
+        ctx->ivTls = 1;
+    }
+#else
+    rc = wc_AesGcmSetIV(&ctx->aes, (word32)ctx->ivLen, fixed, (word32)len, rng);
+    if (!WP_RC_OK(rc)) {
+        WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmSetIV", rc);
+        ok = 0;
+    }
+    else {
+        XMEMCPY(ctx->iv, ctx->aes.reg, ctx->ivLen);
+        ctx->ivMod = 1;
+    }
+#endif
+
+    return ok;
+}
+
+/**
  * Set the fixed part of the nonce for GCM cipher and generate random for rest.
  *
  * @param [in, out] ctx  AEAD context object.
@@ -1382,6 +1454,7 @@ static int wp_aesgcm_tls_iv_set_fixed(wp_AeadCtx* ctx, unsigned char* iv,
         ctx->ivGen = 1;
         ctx->ivMod = 0;
         ctx->ivModOpen = 0;
+        ctx->ivTls = 0;
         ctx->ivState = IV_STATE_BUFFERED;
     }
     else {
@@ -1393,7 +1466,6 @@ static int wp_aesgcm_tls_iv_set_fixed(wp_AeadCtx* ctx, unsigned char* iv,
                 return 0;
         }
         if (ctx->enc) {
-            int rc;
         #ifndef WP_SINGLE_THREADED
             int locked = 0;
         #endif
@@ -1407,22 +1479,16 @@ static int wp_aesgcm_tls_iv_set_fixed(wp_AeadCtx* ctx, unsigned char* iv,
             }
         #endif
             if (ok) {
-                rc = wc_AesGcmSetIV(&ctx->aes, (word32)ctx->ivLen, iv,
-                    (word32)len, wp_provctx_get_rng(ctx->provCtx));
-                if (!WP_RC_OK(rc)) {
-                    WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmSetIV", rc);
-                    ok = 0;
-                }
+                ok = wp_aesgcm_new_iv_sequence(ctx, iv, len,
+                    wp_provctx_get_rng(ctx->provCtx));
             }
         #ifndef WP_SINGLE_THREADED
             if (locked) {
                 wp_provctx_unlock_rng(ctx->provCtx);
             }
         #endif
-            if (ok && len > 0) {
-                XMEMCPY(ctx->iv, ctx->aes.reg, ctx->ivLen);
+            if (ok) {
                 ctx->ivSet = 1;
-                ctx->ivMod = 1;
                 ctx->ivModOpen = 0;
 #ifndef WOLFSSL_AESGCM_STREAM
                 wp_aead_reset_op_state(ctx);
@@ -1554,6 +1620,7 @@ static int wp_aesgcm_einit(wp_AeadCtx* ctx, const unsigned char *key,
         if (iv != NULL) {
             ctx->ivMod = 0;
             ctx->ivModOpen = 0;
+            ctx->ivTls = 0;
         }
         /* A fresh IV starts a new operation and clears per-operation state.
          * Without one, a context that already produced output is made terminal
@@ -1649,12 +1716,13 @@ static int wp_aesgcm_dinit(wp_AeadCtx *ctx, const unsigned char *key,
 #endif
     if (ok) {
         ctx->enc = 0;
-        /* wolfCrypt's IV is for encryption; IV-gen needs a new fixed IV. */
-        if (ctx->ivMod) {
+        /* A generated IV is for encryption; IV-gen needs a new fixed IV. */
+        if (ctx->ivMod || ctx->ivTls) {
             ctx->ivGen = 0;
         }
         ctx->ivMod = 0;
         ctx->ivModOpen = 0;
+        ctx->ivTls = 0;
         ctx->keySet |= (key != NULL);
         ctx->tlsAadLen = UNINITIALISED_SIZET;
         /* A fresh IV starts a new operation and clears per-operation state.
@@ -1755,11 +1823,27 @@ static int wp_aesgcm_tls_cipher(wp_AeadCtx* ctx, unsigned char* out,
                     EVP_GCM_TLS_EXPLICIT_IV_LEN);
             }
         } else if (ctx->enc) {
-            rc = wc_AesGcmEncrypt(&ctx->aes, out, in, (word32)len, ctx->iv,
+            if (ctx->ivTls) {
+                rc = wc_AesGcmSetExtIV(&ctx->aes, ctx->iv, (word32)ctx->ivLen);
+                if (rc != 0) {
+                    WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
+                        "wc_AesGcmSetExtIV", rc);
+                }
+                else {
+                    rc = wc_AesGcmEncrypt_ex(&ctx->aes, out, in, (word32)len,
+                        ctx->iv, (word32)ctx->ivLen, out + len,
+                        EVP_GCM_TLS_TAG_LEN, ctx->buf, EVP_AEAD_TLS1_AAD_LEN);
+                }
+            }
+            else {
+                rc = wc_AesGcmEncrypt(&ctx->aes, out, in, (word32)len, ctx->iv,
                     (word32)ctx->ivLen, out + len, EVP_GCM_TLS_TAG_LEN,
                     ctx->buf, EVP_AEAD_TLS1_AAD_LEN);
-            if (!WP_RC_OK(rc)) {
-                WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt", rc);
+            }
+            if (!wp_fips_rc_ok(rc, "This AES-GCM TLS record", out,
+                    len + EVP_GCM_TLS_TAG_LEN)) {
+                WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
+                    "Encrypt AES-GCM TLS record", rc);
                 ok = 0;
             }
             if (!wp_aesgcm_iv_inc(ctx)) {
@@ -1835,7 +1919,7 @@ static int wp_aesgcm_stream_update(wp_AeadCtx *ctx, unsigned char *out,
 
     /* Reject encryption and decryption when no IV has been supplied by the
      * caller. */
-    if (!done && ok && (ctx->ivState == IV_STATE_UNINITIALISED)) {
+    if (!done && ok && (!wp_aesgcm_iv_ok(ctx))) {
         ok = 0;
     }
 
@@ -1919,7 +2003,7 @@ static int wp_aesgcm_stream_final(wp_AeadCtx *ctx, unsigned char *out,
     /*
      * Reject encryption and decryption when no IV has been supplied.
      */
-    if ((!done) && ok && (ctx->ivState == IV_STATE_UNINITIALISED)) {
+    if ((!done) && ok && (!wp_aesgcm_iv_ok(ctx))) {
         ok = 0;
     }
     if ((!done) && ok && (ctx->ivState == IV_STATE_BUFFERED)) {
@@ -2103,7 +2187,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
             }
         }
         /* Reject encryption and decryption when no IV has been supplied by the caller. */
-        if (ok && ctx->ivState == IV_STATE_UNINITIALISED) {
+        if (ok && (!wp_aesgcm_iv_ok(ctx))) {
             ok = 0;
         }
         /* Once loaded, always use original IV */
@@ -2131,8 +2215,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
                 rc = wc_AesGcmEncrypt_ex(&ctx->aes, tmp, ctx->in,
                     (word32)ctx->inLen, iv, (word32)ctx->ivLen, ctx->buf,
                     (word32)ctx->tagLen, ctx->aad, (word32)ctx->aadLen);
-                if (!wp_fips_rc_ok(rc, "AES-GCM with this IV length", NULL,
-                        0)) {
+                if (!wp_fips_rc_ok(rc, "This AES-GCM encryption", NULL, 0)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt_ex", rc);
                     ok = 0;
                 }
@@ -2151,8 +2234,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
                 if (rc == AES_GCM_AUTH_E) {
                     ctx->authErr = 1;
                 }
-                if (!wp_fips_rc_ok(rc, "AES-GCM with this IV length", NULL,
-                        0)) {
+                if (!wp_fips_rc_ok(rc, "This AES-GCM decryption", NULL, 0)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmDecrypt", rc);
                     ok = 0;
                 }
@@ -2166,8 +2248,7 @@ static int wp_aesgcm_encdec(wp_AeadCtx *ctx, unsigned char *out, size_t* outLen,
                 rc = wc_AesGcmEncrypt_ex(&ctx->aes, tmp, ctx->in,
                     (word32)ctx->inLen, iv, (word32)ctx->ivLen, (byte*)tmpTag,
                     (word32)ctx->tagLen, ctx->aad, (word32)ctx->aadLen);
-                if (!wp_fips_rc_ok(rc, "AES-GCM with this IV length", NULL,
-                        0)) {
+                if (!wp_fips_rc_ok(rc, "This AES-GCM decryption", NULL, 0)) {
                     WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_AesGcmEncrypt_ex", rc);
                     ok = 0;
                 }

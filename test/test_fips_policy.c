@@ -2313,6 +2313,78 @@ static int test_fips_v7_derive(OSSL_LIB_CTX* libCtx, EVP_PKEY* key,
 }
 
 #ifdef WP_HAVE_AESGCM
+/* A fixed IV field with a counter is for TLS 1.2 records only. */
+static int test_fips_v7_gcm_fixed_iv(void)
+{
+    unsigned char key[32], fixed[EVP_GCM_TLS_FIXED_IV_LEN], iv[12];
+    unsigned char aad[EVP_AEAD_TLS1_AAD_LEN] = { 0 };
+    unsigned char rec[48] = { 0 };
+    EVP_CIPHER* cipher = EVP_CIPHER_fetch(wpLibCtx, "AES-256-GCM", NULL);
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    int len = 0;
+    int err;
+#ifdef TEST_FIPS_V7_REFUSED
+    unsigned char out[33];
+    int done;
+#endif
+
+    test_fips_v7_fill(key, sizeof(key));
+    test_fips_v7_fill(fixed, sizeof(fixed));
+    aad[8] = 23;
+    aad[9] = 3;
+    aad[10] = 3;
+    aad[12] = sizeof(rec) - EVP_GCM_TLS_TAG_LEN;
+
+    err = (cipher == NULL) || (ctx == NULL) ||
+        (EVP_EncryptInit_ex2(ctx, cipher, key, NULL, NULL) != 1) ||
+        (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IV_FIXED, sizeof(fixed),
+            fixed) != 1);
+#ifdef TEST_FIPS_V7_REFUSED
+    if (!err && ((EVP_CIPHER_CTX_get_updated_iv(ctx, iv, sizeof(iv)) != 1) ||
+            (memcmp(iv, fixed, sizeof(fixed)) != 0))) {
+        PRINT_ERR_MSG("The TLS IV can not be read back");
+        err = 1;
+    }
+    if (!err) {
+        ERR_clear_error();
+        memset(out, 0xAA, sizeof(out));
+        done = EVP_EncryptUpdate(ctx, out, &len, key, sizeof(key)) == 1;
+        if (done || (!test_fips_v7_not_supported()) ||
+                (test_fips_v7_result(done, out, sizeof(key), sizeof(out)) ==
+                 FIPS_V7_BAD_OUTPUT)) {
+            PRINT_ERR_MSG("A TLS IV was not refused outside TLS");
+            err = 1;
+        }
+    }
+#endif
+    if (!err) {
+        ERR_clear_error();
+        err |= test_fips_v7_use(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_IV_GEN,
+            sizeof(iv), iv) == 1, TEST_V7_REFUSED,
+            "AES-256-GCM, fixed IV field outside TLS");
+        ERR_clear_error();
+        err |= test_fips_v7_use((EVP_CIPHER_CTX_ctrl(ctx,
+            EVP_CTRL_AEAD_TLS1_AAD, sizeof(aad), aad) == EVP_GCM_TLS_TAG_LEN) &&
+            (EVP_CipherUpdate(ctx, rec, &len, rec, sizeof(rec)) == 1) &&
+            (len == (int)sizeof(rec)), TEST_V7_APPROVED,
+            "AES-256-GCM, fixed IV field in a TLS 1.2 record");
+    }
+#ifdef TEST_FIPS_V7_REFUSED
+    if (!err) {
+        ERR_clear_error();
+        if ((EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IV_FIXED, sizeof(fixed),
+                fixed) == 1) || (!test_fips_v7_not_supported())) {
+            PRINT_ERR_MSG("A second IV sequence for one key was not refused");
+            err = 1;
+        }
+    }
+#endif
+
+    EVP_CIPHER_CTX_free(ctx);
+    EVP_CIPHER_free(cipher);
+    return err;
+}
+
 static int test_fips_v7_gcm_tags(void)
 {
     static const struct {
@@ -2720,6 +2792,7 @@ int test_fips_v7_not_approved(void* data)
     err |= test_fips_v7_key_types();
     err |= test_fips_v7_tls_groups();
 #ifdef WP_HAVE_AESGCM
+    err |= test_fips_v7_gcm_fixed_iv();
     err |= test_fips_v7_gcm_tags();
 #endif
 #ifdef WP_HAVE_TLS1_PRF
