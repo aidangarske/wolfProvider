@@ -312,7 +312,8 @@ static int wp_kdf_pbkdf2_derive(wp_Pbkdf2Ctx* ctx, unsigned char* key,
 #endif
 #endif
     /* The FIPS v7 module leaves the iteration floor to its caller. */
-    if (ok && (!wp_fips_pbkdf2_iter_ok(ctx->iterations))) {
+    if (ok && (!wp_fips_pbkdf2_iter_ok(ctx->iterations)) &&
+            (!wp_fips_service_ok("PBKDF2 with this iteration count"))) {
         WOLFPROV_MSG_DEBUG(WP_LOG_COMP_PBKDF2,
             "PBKDF2 iteration count too low for FIPS");
         ok = 0;
@@ -336,7 +337,7 @@ static int wp_kdf_pbkdf2_derive(wp_Pbkdf2Ctx* ctx, unsigned char* key,
             (int)ctx->saltSz, (int)ctx->iterations, (int)keyLen, ctx->mdType,
             NULL, INVALID_DEVID);
         PRIVATE_KEY_LOCK();
-        if (!WP_RC_OK(rc)) {
+        if (!wp_fips_rc_ok(rc, "PBKDF2 with these lengths", key, keyLen)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_PBKDF2_ex", rc);
             ok = 0;
         }

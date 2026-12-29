@@ -990,6 +990,65 @@ int wp_fips_service_ok(const char* name)
 }
 
 /**
+ * Check the result of a wolfCrypt call that FIPS v7 can refuse.
+ *
+ * With FIPS v7, a failure queues a reason and clears the output, except for a
+ * wrong AES-GCM tag. The module can complete a use that it does not approve.
+ *
+ * @param [in]  rc      Result of the wolfCrypt call.
+ * @param [in]  name    Name of the use for the error queue.
+ * @param [out] out     Output of the call. May be NULL.
+ * @param [in]  outLen  Length of output in bytes.
+ * @return  1 when the call succeeded.
+ * @return  0 when it failed or was refused.
+ */
+int wp_fips_rc_ok(int rc, const char* name, unsigned char* out, size_t outLen)
+{
+    int ok = WP_RC_OK(rc);
+
+#if defined(HAVE_FIPS) && FIPS_VERSION_GE(7,0)
+    int reason = ERR_R_OPERATION_FAIL;
+
+    /* A wrong tag is bad input, not a refusal. */
+    if ((!ok) && (rc != WC_NO_ERR_TRACE(AES_GCM_AUTH_E))) {
+        if (rc > 0) {
+            (void)wp_fips_service_ok(name);
+        }
+        else {
+            if ((rc == WC_NO_ERR_TRACE(BAD_LENGTH_E)) ||
+                    (rc == WC_NO_ERR_TRACE(ECC_CURVE_OID_E)) ||
+                    (rc == WC_NO_ERR_TRACE(HMAC_MIN_KEYLEN_E))) {
+                reason = PROV_R_NOT_SUPPORTED;
+            }
+        #ifdef WC_FIPS_AESGCM_NO_SHORT_NONCES
+            else if (rc == WC_NO_ERR_TRACE(FIPS_BAD_VALUE_E)) {
+                reason = PROV_R_NOT_SUPPORTED;
+            }
+        #endif
+            /* The module gives this for a refusal and for a bad argument. */
+            else if (rc == WC_NO_ERR_TRACE(BAD_FUNC_ARG)) {
+                reason = ERR_R_PASSED_INVALID_ARGUMENT;
+            }
+            else if (rc == WC_NO_ERR_TRACE(MEMORY_E)) {
+                reason = ERR_R_MALLOC_FAILURE;
+            }
+            ERR_raise_data(ERR_LIB_PROV, reason,
+                "wolfCrypt FIPS v7 returned %d: %s", rc, name);
+        }
+        if (out != NULL) {
+            OPENSSL_cleanse(out, outLen);
+        }
+    }
+#else
+    (void)name;
+    (void)out;
+    (void)outLen;
+#endif
+
+    return ok;
+}
+
+/**
  * Get the cipher based on the parameters in the array.
  *
  * An absent cipher parameter leaves the outputs unchanged. A NULL cipher

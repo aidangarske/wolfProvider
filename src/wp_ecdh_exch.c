@@ -250,7 +250,7 @@ static int wp_ecdh_kdf_derive(wp_EcdhCtx* ctx, unsigned char* key,
         rc = wc_X963_KDF(ctx->kdfMd, secret, (word32)secLen, ctx->ukm,
             (word32)ctx->ukmLen, key, (word32)ctx->keyLen);
         PRIVATE_KEY_LOCK();
-        if (!WP_RC_OK(rc)) {
+        if (!wp_fips_rc_ok(rc, "ECDH with the X9.63 KDF", key, ctx->keyLen)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_X963_KDF", rc);
             ok = 0;
         }

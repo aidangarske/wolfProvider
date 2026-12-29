@@ -682,7 +682,7 @@ static int wp_tls13_hkdf_expand(wp_HkdfCtx* ctx, unsigned char* inKey,
         data, (word32)dataLen,
         ctx->mdType);
     PRIVATE_KEY_LOCK();
-    if (!WP_RC_OK(rc)) {
+    if (!wp_fips_rc_ok(rc, "The TLS 1.3 KDF with this key", key, keyLen)) {
         WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
             "wc_Tls13_HKDF_Expand_Label", rc);
         ok = 0;
@@ -759,7 +759,8 @@ static int wp_tls13_hkdf_extract(wp_HkdfCtx* ctx, unsigned char* key,
                 (word32)inKeyLen, ctx->mdType);
         }
         PRIVATE_KEY_LOCK();
-        if (!WP_RC_OK(rc)) {
+        if (!wp_fips_rc_ok(rc, "The TLS 1.3 KDF with this key", key,
+                ctx->mdLen)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG,
                 "wc_Tls13_HKDF_Extract", rc);
             ok = 0;

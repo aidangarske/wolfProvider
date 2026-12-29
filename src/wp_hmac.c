@@ -299,7 +299,7 @@ static int wp_hmac_set_key(wp_HmacCtx* macCtx, const unsigned char* key,
                 macCtx->keyType = macCtx->type;
             }
         #endif
-            if (rc != 0) {
+            if (!wp_fips_rc_ok(rc, "HMAC with this key", NULL, 0)) {
                 WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_LEVEL_DEBUG, "wc_HmacSetKey", rc);
                 ok = 0;
             }

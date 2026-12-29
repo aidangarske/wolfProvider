@@ -368,7 +368,7 @@ static int wp_kdf_sshkdf_derive(wp_SshkdfCtx* ctx, unsigned char* key,
             ctx->xcghash, (word32)ctx->xcghashSz,
             ctx->sessionId, (word32)ctx->sessionIdSz);
         PRIVATE_KEY_LOCK();
-        if (rc != 0) {
+        if (!wp_fips_rc_ok(rc, "This use of the SSH KDF", key, keyLen)) {
             WOLFPROV_MSG_DEBUG_RETCODE(WP_LOG_COMP_SSHKDF, "wc_SSH_KDF", rc);
             ok = 0;
         }
