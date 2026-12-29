@@ -280,6 +280,9 @@ TEST_CASE test_case[] = {
     TEST_DECL(test_hkdf, NULL),
     TEST_DECL(test_hkdf_dup, NULL),
 #endif
+#if defined(WP_HAVE_HKDF) && defined(WP_HAVE_SHA256)
+    TEST_DECL(test_tls13_kdf_extract_len, NULL),
+#endif
 #if defined(WP_HAVE_KBKDF) && \
     (!defined(HAVE_FIPS) || FIPS_VERSION_LT(7,0) || \
      defined(WP_ALLOW_NON_FIPS))

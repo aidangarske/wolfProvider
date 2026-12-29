@@ -26,6 +26,7 @@
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include <openssl/err.h>
+#include <openssl/proverr.h>
 
 #include <wolfprovider/alg_funcs.h>
 #include <wolfprovider/internal.h>
@@ -807,7 +808,11 @@ static int wp_kdf_tls1_3_derive(wp_HkdfCtx* ctx, unsigned char* key,
 
     if (ok) {
         if (ctx->mode == EVP_KDF_HKDF_MODE_EXTRACT_ONLY) {
-            if (!wp_tls13_hkdf_extract(ctx, key, keyLen)) {
+            if (keyLen != ctx->mdLen) {
+                ERR_raise(ERR_LIB_PROV, PROV_R_WRONG_OUTPUT_BUFFER_SIZE);
+                ok = 0;
+            }
+            else if (!wp_tls13_hkdf_extract(ctx, key, keyLen)) {
                 ok = 0;
             }
         }
